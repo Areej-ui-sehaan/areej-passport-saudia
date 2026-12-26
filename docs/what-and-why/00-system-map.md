@@ -56,6 +56,13 @@
 > the incumbent active until the new interval starts, check runs retain
 > their full input snapshot, and approval explicitly requires MFA plus an
 > independent approver.
+>
+> PR-12 is the PR-12 audit (ADR 17): check results and blockers follow the
+> §06 precedence (prohibition → mandatory information → deterministic →
+> advisory, all reasons kept), inapplicable results state their scoped
+> basis, exceptions require a basis/live window/real rule, corrupt legacy
+> params block instead of crashing, and empty stage/checklist rule sets
+> fail closed.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

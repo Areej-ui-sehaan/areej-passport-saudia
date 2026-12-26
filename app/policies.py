@@ -20,7 +20,7 @@ from .errors import ApiError, validation, missing_basis, concealed_not_found
 from .util import new_id, now_iso, now_dt, parse_instant, parse_date, \
     canonical_json, sha256_hex, iso_z
 
-EVALUATOR_VERSION = "checks-v1"
+EVALUATOR_VERSION = "checks-v2"
 EVALUATOR_KINDS = {"QUANTITY_PRESENT", "PARTIES_READY", "DECLARATIONS_COMPLETE",
                    "CUSTODY_COMPLETE", "EVIDENCE_MANDATORY", "ROUTE_ASSESSMENT",
                    "MANUAL_ATTESTATION"}
@@ -366,15 +366,29 @@ def record_exception(store: Store, actor: Actor, *, revision_id, rule_code,
                       project_id=batch["project_id"])
     if not reason or not str(reason).strip():
         raise missing_basis("reason")
+    # ADR 17: an authorised exception must say on what authority it rests;
+    # a basis-less row would satisfy checks on nothing.
+    if not basis_ref or not str(basis_ref).strip():
+        raise missing_basis("basis_ref")
+    code = str(rule_code or "").strip().upper()
+    if not store.q1("SELECT id FROM policy_rules WHERE rule_code=? LIMIT 1",
+                    (code,)):
+        raise validation("rule_code does not exist in any policy version.",
+                         code="EXCEPTION_RULE_UNKNOWN", field="rule_code")
     exc_id = new_id("EXC")
     exp = _norm_bound(expires_at, "expires_at", is_end=True) if expires_at else None
+    if expires_at and _bound(expires_at, is_end=True) <= now_dt():
+        # An already-expired exception is silently inert; refuse it at
+        # record time instead of letting it look live in the audit trail.
+        raise validation("expires_at is already in the past.",
+                         code="EXCEPTION_ALREADY_EXPIRED")
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO check_exceptions(id,revision_id,rule_code,"
             "authorised_by_person,authorised_by_org,reason,basis_ref,expires_at,"
             "created_at) VALUES(?,?,?,?,?,?,?,?,?)",
             (exc_id, revision_id, rule_code, actor.person_id, actor.acting_org_id,
-             str(reason).strip(), basis_ref or "", exp, now_iso()))
+             str(reason).strip(), str(basis_ref).strip(), exp, now_iso()))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="CHECK_EXCEPTION_RECORDED", entity_type="check_exception",
@@ -430,11 +444,22 @@ def _evaluate(store, actor, revision_id, batch, rule, params, *,
                     "rationale": "No measured/estimated quantity is recorded."}
         min_l = params.get("min_litres")
         actual = q["requested_litres"]
-        if min_l is not None and float(actual) < float(min_l):
-            return {**base, "outcome": "failed", "source": "batch_quantities",
-                    "actual": actual,
-                    "rationale": f"Recorded quantity {actual} L is below the "
-                                 f"policy minimum {min_l} L."}
+        if min_l is not None:
+            try:
+                too_small = float(actual) < float(min_l)
+            except (TypeError, ValueError):
+                # Legacy/corrupt stored params (written before ADR 16 typed
+                # validation): an incompatible basis blocks the stage as
+                # unknown rather than crashing the evaluation (ADR 17).
+                return {**base, "outcome": "unknown", "source": "batch_quantities",
+                        "actual": actual,
+                        "rationale": "Policy minimum uses an incompatible basis "
+                                     "(min_litres is not numeric)."}
+            if too_small:
+                return {**base, "outcome": "failed", "source": "batch_quantities",
+                        "actual": actual,
+                        "rationale": f"Recorded quantity {actual} L is below the "
+                                     f"policy minimum {min_l} L."}
         if q["state"] == "zero":
             return {**base, "outcome": "failed", "source": "batch_quantities",
                     "actual": actual, "rationale": "Recorded quantity is zero."}
@@ -485,6 +510,8 @@ def _evaluate(store, actor, revision_id, batch, rule, params, *,
                               "no acknowledged receipt.")}
     if kind == "EVIDENCE_MANDATORY":
         matrix = params.get("required_matrix") or ""
+        if not isinstance(matrix, str):
+            matrix = str(matrix)  # legacy corrupt params: unmatched, not a crash
         best = None
         for ev in store.q("SELECT id FROM evidence_files WHERE "
                           "batch_revision_id=? ORDER BY created_at, id", (revision_id,)):
@@ -543,6 +570,26 @@ def _route_for_project(store: Store, project_id) -> str:
         "JOIN authority_profiles p ON p.id=v.profile_id WHERE p.project_id=? "
         "ORDER BY v.version_no DESC LIMIT 1", (project_id,))
     return row["route"] if row else ""
+
+
+_SEVERITY_RANK = {"prohibition": 0, "mandatory": 1, "advisory": 2}
+_OUTCOME_RANK = {
+    "prohibition": {"failed": 0, "unknown": 1, "inapplicable": 2, "satisfied": 3},
+    "mandatory": {"unknown": 0, "failed": 1, "inapplicable": 2, "satisfied": 3},
+    "advisory": {"failed": 0, "unknown": 1, "inapplicable": 2, "satisfied": 3},
+}
+
+
+def _precedence_key(result: dict):
+    """PRD §06 evaluation precedence (ADR 17): prohibition first, then
+    mandatory information (unknown) and deterministic requirements
+    (failed), advisory last.  Presentation order only — every matched
+    rule is always evaluated and kept."""
+    sev = result.get("severity", "mandatory")
+    return (_SEVERITY_RANK.get(sev, 1),
+            _OUTCOME_RANK.get(sev, _OUTCOME_RANK["mandatory"]).get(
+                result.get("outcome"), 4),
+            result.get("rule_code", ""))
 
 
 def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
@@ -614,10 +661,11 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
             applies_route = params.get("applies_route")
             if ((applies_ec and ev_class and applies_ec != ev_class)
                     or (applies_route and route_val and applies_route != route_val)):
+                basis = params.get("applicability_basis", "")
                 result.update({"outcome": "inapplicable",
-                               "rationale": rule["reason_text"],
-                               "applicability_basis": params.get(
-                                   "applicability_basis", "")})
+                               "rationale": (f"Not applicable: {basis}" if basis
+                                             else "Not applicable."),
+                               "applicability_basis": basis})
             exc = _active_exception(store, revision_id, rule["rule_code"])
             if exc and rule["severity"] != "prohibition" and \
                     result["outcome"] in ("unknown", "failed"):
@@ -628,6 +676,18 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
                                             f" Authorised exception {exc['id']}: "
                                             f"{exc['reason']}"})
             results.append(result)
+        if not results:
+            # ADR 17: a resolved policy covering neither this stage nor
+            # this checklist fails closed (missing-policy wording), never
+            # a vacuous pass.
+            results.append({"rule_code": "NO_APPLICABLE_RULES", "stage": stage,
+                            "checklist": checklist, "severity": "mandatory",
+                            "evaluator_kind": "POLICY_RESOLUTION",
+                            "outcome": "unknown", "source": "policy_versions",
+                            "actual": None, "rationale": MISSING_POLICY_MESSAGE,
+                            "resolver": "Policy owner",
+                            "clause_ref": "", "required_evidence": ""})
+        results.sort(key=_precedence_key)
         blocking = [r for r in results
                     if r["severity"] in ("mandatory", "prohibition")
                     and r["outcome"] in ("unknown", "failed")]
