@@ -1,0 +1,86 @@
+# PR-2 system map — Iteration 4 (cases, evidence, transport)
+
+This document is the architecture baseline for the second engineering iteration
+(`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
+PR-35 → PR-37**. It builds directly on the PR-1 identity/authority slice
+(`docs/pr-1.md`) and extends the same dependency-free Python 3.11
+(`http.server` + SQLite) modular monolith.
+
+> Scope guard: this iteration covers ONLY the work prescribed for PR 2
+> (Iteration 4). Signing/countersignature (PR-14–19, Iteration 5–6),
+> stops/scope-holds (PR-17–23), archive/verifier (PR-24–28) and
+> load/ops (PR-29–32) remain deliberately OUT of scope and are not built here.
+
+## System boundaries (as-is + this iteration)
+
+| Boundary | PR-1 state | PR-2 change |
+| --- | --- | --- |
+| Identity / access | `auth.py`, `projects.py` | unchanged (PR-01/02/03) |
+| Authority scope | `authority.py` | unchanged (PR-04/33/34) |
+| Batch passport / case | — | **new `cases.py`** (PR-05/06/07/08) |
+| Quantities & units | — | **new `quantities.py`** (PR-06/35) |
+| Custody | — | **new `custody.py`** (PR-09) |
+| Lab evidence | — | **new `evidence.py`** (PR-10/37) |
+| Transport | — | **new `transport.py`** (PR-36) |
+| Store / audit | `db.py` | extended schema + reuse journal |
+| HTTP contract | `http_api.py` | new `/v1` routes for the above |
+| Demo fixture | `seed.py` | B-047-style batch + trip |
+
+## Component interactions (data flow)
+
+```
+                 HTTP /v1 (http_api.Router)
+                          │  auth.actor_from_token (recheck every request)
+                          �落差
+   cases ──(open/lineage)──▶ quantities  (canonical litres, IST/UTC)
+      │  batch_id / revision_id
+      ├──▶ custody  (sample + handoff registry)
+      ├──▶ evidence (immutable files + NABL scope)
+      └──▶ transport (consignment + reconciliation)
+                          │
+                          ▼
+              db.Store (SQLite, single conn, RLock tx)
+                          │  append_event → hash-chained audit_events
+                          ▼
+                    hash-chained journal (verify_chain)
+```
+
+Every mutation routes through `store.tx()` (already holds an `RLock`), so the
+case/lineage/transport reservation invariants are serialised under true
+concurrency without a new lock. The audit journal shape is reused unchanged;
+each new table emits its own event rows.
+
+## Stocks, flows, feedback loops considered
+
+- **Stocks:** opening inventory (litres) on a batch; remaining parent volume
+  for splits; in-transit vs at-site for transport.
+- **Reinforcing risk — retry storms / double counting:** duplicate imports and
+  duplicate receipts are dampened by unique (issuer, report_id, version) and
+  (consignment_id, receipt_ref) keys; idempotency header already covers POSTs.
+- **Balancing loops — backpressure / bounded precision:** quantities use
+  `Decimal` with explicit precision; a rate (KLD/CMD) can never silently
+  become a batch volume without an explicit interval.
+- **Second-order:** revoking a delegate still hides the batch (existing
+  `can_access_project`); a split that exceeds parent remainder is rejected
+  before any volume is reserved, so downstream reconciliation can never
+  over-allocate.
+
+## Build / test / lint commands
+
+```
+python3 -m unittest discover -s tests -v
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app
+```
+No third-party dependencies (stdlib only) — the same constraint the PR-1 slice
+established. Each new module ships unit + contract tests; failure-injection
+tests cover invalid payloads, capacity overflow and duplicate imports.
+
+## Coding conventions (inherited from PR-1)
+
+- One module per concern; SRP; transport/UI separated from domain logic.
+- Every public function takes `store: Store` and (where relevant) an
+  `actor: Actor`; authorisation is re-checked at commit (`auth.check_action`).
+- All failures raise `ApiError` with a stable `{code, message, correlation_id,
+  retryable, next_actions}` body; never leak internals over the wire.
+- Files stay ≤ 1000 lines (target 200–500); `quantities.py` is pure and the
+  most-tested unit.

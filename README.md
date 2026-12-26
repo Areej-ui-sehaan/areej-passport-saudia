@@ -24,11 +24,20 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 31 automated tests
+python3 -m unittest discover -s tests -v          # 70 automated tests (31 PR-1 + 39 PR-2)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
-All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later iterations (cases/revisions, evidence, signing, stops, exports) are sequenced in the delivery plan §12 and are not part of PR 1.
+All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later iterations (signing, stops, exports) are sequenced in the delivery plan §12 and are not part of PR 1.
+
+## Implementation — PR 2: Cases, custody, evidence & transport
+
+[docs/pr-2.md](docs/pr-2.md) describes the second iteration (Delivery Plan §12 Iteration 4): batch/revision identity with verified-context asset binding, quantity capture with Indian unit/IST normalisation (A16), declarations, reserve-once lineage splits, sample custody handoffs, immutable lab evidence with independent scope verification (PR-37/A18), and transport reconciliation to a 0.7 kL site balance (PR-36/A17). ADRs live in [docs/what-and-why/](docs/what-and-why/). Same stdlib-only stack:
+
+```bash
+python3 -m unittest discover -s tests -v          # 70 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
 
 ## Repository contents
 

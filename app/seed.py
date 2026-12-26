@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import auth, authority, projects
+from . import auth, authority, cases, projects, transport
 from .db import Store
 from .util import new_id, now_dt, now_iso
 
@@ -159,12 +159,43 @@ def seed_demo(store: Store) -> dict:
     # Baseline assessment: must be REVIEW_REQUIRED (A15).
     authority.evaluate(store, reviewer, profile_version_id=version_id,
                        stream_category="INDUSTRIAL_COMMISSIONING")
+
+    # PR-2 fictional B-047-style batch (PRD 20 flavour): 12 kL opening,
+    # 4.5 kL network delivery, then a 7 kL off-site trip accepted at
+    # 6.8 kL with 0.2 kL returned -> 0.7 kL site balance (A17).
+    batch = cases.create_batch(
+        store, preparer, project_id=project_id, opening_litres_raw="12 kL",
+        opening_state="measured",
+        event_purpose="Commissioning water disposition (fictional)",
+        responsible_person_id=ASHA, source="Tank T-9 gauge (fictional)",
+        physical_boundary="TTC-DC1 commissioning loop (fictional)")
+    cases.set_assets(
+        store, preparer, revision_id=batch["revisions"][0]["id"],
+        facility_id="TTC-DC1",
+        assets=[{"asset_type": "TANK", "external_id": "T-9"},
+                {"asset_type": "POINT", "external_id": "P-2"},
+                {"asset_type": "VALVE", "external_id": "V-9"}])
+    route1 = transport.create_consignment(
+        store, preparer, batch_id=batch["id"], dispatch_ref="D-NET-1 (fictional)",
+        declared_litres_raw="4.5 kL", movement_basis="Industrial network P-2 (fictional)")
+    transport.record_receipt(store, officer, consignment_id=route1["id"],
+                             receipt_ref="RCPT-NET-1 (fictional)",
+                             accepted_litres_raw="4.5 kL")
+    route2 = transport.create_consignment(
+        store, preparer, batch_id=batch["id"], dispatch_ref="D-7 (fictional)",
+        declared_litres_raw="7 kL", movement_basis="Off-site route D-7 (fictional)")
+    transport.record_receipt(store, officer, consignment_id=route2["id"],
+                             receipt_ref="RCPT-D7 (fictional)",
+                             accepted_litres_raw="6.8 kL",
+                             returned_litres_raw="0.2 kL")
     return _summary(store)
 
 
 def _summary(store: Store) -> dict:
     project = store.q1("SELECT * FROM projects WHERE programme='IN-MH-TTC-DEMO'")
     profile = store.q1("SELECT * FROM authority_profiles WHERE programme='IN-MH-TTC-DEMO'")
+    batch = store.q1("SELECT id FROM batches ORDER BY created_at, id LIMIT 1")
     return {"project_id": project["id"] if project else None,
             "profile_id": profile["id"] if profile else None,
+            "demo_batch_id": batch["id"] if batch else None,
             "fictional_fixture": "IN-MH-TTC-DEMO"}

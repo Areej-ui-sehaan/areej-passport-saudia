@@ -218,6 +218,224 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
     body_json TEXT NOT NULL,
     PRIMARY KEY (scope, idem_key)
 );
+
+-- ---------------------------------------------------------------------------
+-- PR-2 iteration (Iteration 4): cases/batches, custody, evidence, transport.
+-- These relations extend the PR-1 slice; the audit journal shape (seq,
+-- previous_digest, payload_digest) is reused unchanged so PR-5/6 signing and
+-- export iterations can rebuild projections from durable facts.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS batches (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    opening_litres TEXT,
+    opening_state TEXT NOT NULL DEFAULT 'unknown'
+        CHECK (opening_state IN ('unknown','measured','estimated')),
+    event_purpose TEXT NOT NULL DEFAULT '',
+    responsible_person_id TEXT,
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','submitted','closed')),
+    created_by_org TEXT NOT NULL,
+    created_by_person TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    current_revision_no INTEGER NOT NULL DEFAULT 0,
+    closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS batch_revisions (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES batches(id),
+    revision_no INTEGER NOT NULL,
+    parent_revision_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'material'
+        CHECK (kind IN ('material','administrative')),
+    change_reason TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    physical_boundary TEXT NOT NULL DEFAULT '',
+    manifest_digest TEXT,
+    sealed_at TEXT,
+    created_by_person TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(batch_id, revision_no)
+);
+
+CREATE TABLE IF NOT EXISTS batch_assets (
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    facility_id TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    alias TEXT NOT NULL DEFAULT '',
+    UNIQUE(revision_id, asset_type, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_quantities (
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    requested_raw TEXT,
+    requested_litres TEXT,
+    unit TEXT NOT NULL DEFAULT 'L',
+    precision TEXT NOT NULL DEFAULT '',
+    basis_of_estimate TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'measured'
+        CHECK (state IN ('missing','zero','estimated','measured')),
+    rate_unit TEXT,
+    proposed_interval_start TEXT,
+    proposed_interval_end TEXT,
+    time_zone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    measurement_source TEXT NOT NULL DEFAULT '',
+    UNIQUE(revision_id)
+);
+
+CREATE TABLE IF NOT EXISTS batch_declarations (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    additive_name TEXT NOT NULL,
+    product_id TEXT NOT NULL DEFAULT '',
+    supplier TEXT NOT NULL DEFAULT '',
+    sds_version TEXT NOT NULL DEFAULT '',
+    reported_amount TEXT,
+    unit TEXT NOT NULL DEFAULT 'L',
+    source TEXT NOT NULL DEFAULT '',
+    completeness_assertion TEXT NOT NULL DEFAULT '',
+    restricted_ref TEXT,
+    status TEXT NOT NULL DEFAULT 'unknown'
+        CHECK (status IN ('unknown','declared','disclosed','restricted')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch_splits (
+    id TEXT PRIMARY KEY,
+    parent_batch_id TEXT NOT NULL REFERENCES batches(id),
+    child_batch_id TEXT NOT NULL REFERENCES batches(id),
+    allocated_litres TEXT NOT NULL,
+    reserved_at TEXT NOT NULL,
+    created_by_person TEXT NOT NULL,
+    UNIQUE(parent_batch_id, child_batch_id)
+);
+
+CREATE TABLE IF NOT EXISTS samples (
+    id TEXT PRIMARY KEY,
+    parent_sample_id TEXT,
+    batch_revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    collection_actor TEXT NOT NULL,
+    location_ref TEXT NOT NULL DEFAULT '',
+    source_time TEXT NOT NULL,
+    custodian TEXT NOT NULL DEFAULT '',
+    seal_ref TEXT,
+    final_disposition TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed','disputed')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custody_handoffs (
+    id TEXT PRIMARY KEY,
+    sample_id TEXT NOT NULL REFERENCES samples(id),
+    sender_org TEXT,
+    sender_assertion TEXT NOT NULL,
+    intended_recipient TEXT NOT NULL DEFAULT '',
+    recipient_org TEXT,
+    acceptance_ref TEXT,
+    receipt_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (receipt_status IN ('pending','accepted','denied','broken')),
+    handoff_status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    UNIQUE(sample_id, acceptance_ref)
+);
+
+CREATE TABLE IF NOT EXISTS evidence_files (
+    id TEXT PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    report_id TEXT NOT NULL DEFAULT '',
+    issue_time TEXT,
+    amendment_link TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT '',
+    result_text TEXT NOT NULL DEFAULT '',
+    qualifier TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT '',
+    reporting_limit TEXT NOT NULL DEFAULT '',
+    analyst_or_org TEXT NOT NULL DEFAULT '',
+    review_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (review_status IN ('pending','in_review','accepted','rejected','superseded')),
+    provenance TEXT NOT NULL DEFAULT '',
+    raw_digest TEXT NOT NULL,
+    media_type TEXT NOT NULL DEFAULT '',
+    file_length INTEGER NOT NULL DEFAULT 0,
+    scan_status TEXT NOT NULL DEFAULT 'quarantined'
+        CHECK (scan_status IN ('quarantined','scanned','cleared')),
+    immutable_version INTEGER NOT NULL DEFAULT 1,
+    supersedes_id TEXT,
+    batch_revision_id TEXT,
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(issuer, report_id, immutable_version)
+);
+
+CREATE TABLE IF NOT EXISTS lab_certificates (
+    id TEXT PRIMARY KEY,
+    certificate_number TEXT NOT NULL,
+    scope_attachment_digest TEXT NOT NULL DEFAULT '',
+    valid_from TEXT,
+    valid_to TEXT,
+    source_checked TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    discrepancy TEXT NOT NULL DEFAULT '',
+    follow_up TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'recorded',
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lab_certificate_scopes (
+    certificate_id TEXT NOT NULL REFERENCES lab_certificates(id),
+    matrix TEXT NOT NULL,
+    parameter TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (certificate_id, matrix, parameter, method)
+);
+
+CREATE TABLE IF NOT EXISTS evidence_attestations (
+    id TEXT PRIMARY KEY,
+    evidence_id TEXT NOT NULL REFERENCES evidence_files(id),
+    certificate_id TEXT NOT NULL REFERENCES lab_certificates(id),
+    matrix_reported TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','in_scope','out_of_scope')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS consignments (
+    id TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL REFERENCES batches(id),
+    carrier TEXT NOT NULL DEFAULT '',
+    vehicle_ref TEXT NOT NULL DEFAULT '',
+    dispatch_ref TEXT NOT NULL,
+    receiving_ref TEXT NOT NULL DEFAULT '',
+    declared_litres TEXT NOT NULL,
+    movement_basis TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','in_transit','closed')),
+    dispatched_at TEXT,
+    created_by_person TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS consignment_receipts (
+    id TEXT PRIMARY KEY,
+    consignment_id TEXT NOT NULL REFERENCES consignments(id),
+    receipt_ref TEXT NOT NULL,
+    accepted_litres TEXT NOT NULL DEFAULT '0',
+    returned_litres TEXT NOT NULL DEFAULT '0',
+    rejected_litres TEXT NOT NULL DEFAULT '0',
+    recorded_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(consignment_id, receipt_ref)
+);
+
+CREATE TABLE IF NOT EXISTS waste_documents (
+    id TEXT PRIMARY KEY,
+    consignment_id TEXT NOT NULL REFERENCES consignments(id),
+    doc_type TEXT NOT NULL,
+    reference TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 
