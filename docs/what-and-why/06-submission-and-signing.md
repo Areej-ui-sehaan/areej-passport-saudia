@@ -48,3 +48,13 @@ authorisation, and unmet conditions block reliance even when signed.
 later artefact (signature, receipt, decision, export in Iteration 7) references,
 so stale-tab, lost-response and receipt/authorisation conflations are answered
 structurally rather than by UI care.
+
+> **PR-13 audit amendment (ADR 18).** The PR-13 slice is hardened: a sealed
+> revision's packet is the stored manifest/check run (never recomputed
+> from live data), seal retries must carry the same destination/omissions
+> or refuse, destination and shaped omissions are required at seal, the
+> manifest binds the declaration assertion, receipts are terminal and
+> idempotent with recorder identity and registry-unique references,
+> official receipt requires prior dispatch, and tracking timestamps are
+> validated instants. See
+> [`18-sealed-packet-fidelity-and-tracking-integrity.md`](18-sealed-packet-fidelity-and-tracking-integrity.md).

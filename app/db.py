@@ -685,6 +685,7 @@ from .schema_pr08 import PR08_SCHEMA
 from .schema_pr09 import CUSTODY_HANDOFF_COLUMNS, SAMPLE_COLUMNS
 from .schema_pr10 import DECISION_COLUMNS
 from .schema_pr11 import CHECK_RUN_COLUMNS
+from .schema_pr13 import SUBMISSION_COLUMNS
 
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
@@ -713,6 +714,7 @@ class Store:
         self._ensure_columns("custody_handoffs", CUSTODY_HANDOFF_COLUMNS)
         self._ensure_columns("decisions", DECISION_COLUMNS)
         self._ensure_columns("check_runs", CHECK_RUN_COLUMNS)
+        self._ensure_columns("submissions", SUBMISSION_COLUMNS)
 
     def _ensure_columns(self, table, columns):
         """Additive, idempotent column migration (ADR 11).  ``table`` and
