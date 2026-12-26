@@ -79,6 +79,12 @@
 > question carries its single field, source clause and named next
 > owner, completed reviews are terminal, and resolution is identity-
 > bound (asker never resolves; named next owner only).
+>
+> PR-15 is the PR-15 audit (ADR 20): signing challenges bind sealed
+> packets only, TTLs are server-bounded, delegation evidence is
+> server-derived, superseded revisions refuse new challenges, and
+> signature history is insertion-ordered; the second-tab race still
+> fails completion with 412 `REVISION_SUPERSEDED`.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
