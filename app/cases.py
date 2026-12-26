@@ -307,6 +307,21 @@ def batch_lineage(store: Store, actor: Actor, batch_id) -> dict:
                          "child_batch_id": r["batch_id"],
                          "lineage_link_id": r["id"], "reason": r["reason"],
                          "created_at": r["created_at"]})
+    # PR-08 merges: contents flowing into this batch (prior direction) and
+    # batches this batch was merged into (child direction).
+    for r in store.q(
+            "SELECT id, merged_batch_id, reason, created_at FROM batch_merges "
+            "WHERE surviving_batch_id=? ORDER BY created_at", (batch_id,)):
+        prior.append({"relation": "merge", "prior_batch_id": r["merged_batch_id"],
+                      "child_batch_id": batch_id, "merge_id": r["id"],
+                      "reason": r["reason"], "created_at": r["created_at"]})
+    for r in store.q(
+            "SELECT id, surviving_batch_id, reason, created_at FROM batch_merges "
+            "WHERE merged_batch_id=? ORDER BY created_at", (batch_id,)):
+        children.append({"relation": "merge", "prior_batch_id": batch_id,
+                         "child_batch_id": r["surviving_batch_id"],
+                         "merge_id": r["id"], "reason": r["reason"],
+                         "created_at": r["created_at"]})
     return {"batch_id": batch_id, "revisions": revisions,
             "prior_batches": prior, "child_batches": children}
 
@@ -623,6 +638,31 @@ from .declarations import (add_declaration, actor_can_access_restricted,
 
 
 # ------------------------------------------------------------- lineage (PR-08)
+def _prior_edges(executor, batch_id) -> set:
+    """Direct predecessors of a batch over the union lineage graph:
+    split parents, related-link priors, and batches merged into it."""
+    priors = set()
+    for sql in (
+            "SELECT parent_batch_id AS prior FROM batch_splits WHERE child_batch_id=?",
+            "SELECT prior_batch_id AS prior FROM batch_lineage_links WHERE batch_id=?",
+            "SELECT merged_batch_id AS prior FROM batch_merges WHERE surviving_batch_id=?"):
+        for r in executor(sql, (batch_id,)):
+            priors.add(r["prior"])
+    return priors
+
+
+def _ancestors(executor, batch_id) -> set:
+    """All lineage ancestors of a batch (visited-set bounded, so even a
+    hypothetical pre-existing cycle terminates instead of looping)."""
+    seen, stack = set(), [batch_id]
+    while stack:
+        for prior in _prior_edges(executor, stack.pop()):
+            if prior not in seen:
+                seen.add(prior)
+                stack.append(prior)
+    return seen
+
+
 def remaining_parent_volume(store: Store, parent_batch_id) -> str | None:
     parent = store.q1("SELECT opening_litres FROM batches WHERE id=?",
                       (parent_batch_id,))
@@ -657,17 +697,54 @@ def split_batch(store: Store, actor: Actor, *, parent_batch_id, child_batch_id,
                          field="allocated_litres_raw")
     opening = Decimal(parent["opening_litres"])
     with store.tx() as conn:
-        existing = conn.execute(
-            "SELECT allocated_litres FROM batch_splits WHERE parent_batch_id=?",
-            (parent_batch_id,)).fetchall()
-        reserved = sum((Decimal(r["allocated_litres"]) for r in existing),
-                       Decimal(0))
+        # Graph-integrity checks run inside the write transaction (ADR 13):
+        # they read the splits graph, so racing writers must not both pass
+        # them before either commits.
+        if parent_batch_id == child_batch_id:
+            raise validation("A batch cannot split volume into itself.",
+                             code="SPLIT_SELF")
+        fresh = {r["id"]: dict(r) for r in conn.execute(
+            "SELECT id, status, opening_litres FROM batches WHERE id IN (?,?)",
+            (parent_batch_id, child_batch_id))}
+        if fresh[parent_batch_id]["status"] == "closed" \
+                or fresh[child_batch_id]["status"] == "closed":
+            raise validation("A closed batch cannot participate in a split.",
+                             code="BATCH_CLOSED")
+        # Exact re-reservation of the same pair keeps its original code,
+        # ahead of the broader coherence checks below.
         dup = conn.execute(
             "SELECT id FROM batch_splits WHERE parent_batch_id=? AND child_batch_id=?",
             (parent_batch_id, child_batch_id)).fetchone()
         if dup:
             raise validation("This child volume is already reserved once.",
                              code="CHILD_ALREADY_RESERVED")
+        child_opening = fresh[child_batch_id]["opening_litres"]
+        if child_opening is not None and Decimal(child_opening) != allocated:
+            raise validation(
+                "Split allocation must equal the child's recorded opening "
+                "volume; otherwise the child's volume is unaccounted.",
+                code="SPLIT_ALLOCATION_MISMATCH",
+                allocated_litres=litres_to_str(allocated),
+                child_opening_litres=str(child_opening))
+        other_parent = conn.execute(
+            "SELECT parent_batch_id FROM batch_splits WHERE child_batch_id=?",
+            (child_batch_id,)).fetchone()
+        if other_parent:
+            raise validation(
+                "This child batch already has a split parent; its volume "
+                "cannot be reserved twice.",
+                code="CHILD_ALREADY_HAS_PARENT",
+                existing_parent_batch_id=other_parent["parent_batch_id"])
+        executor = lambda sql, params: conn.execute(sql, params).fetchall()
+        if child_batch_id in _ancestors(executor, parent_batch_id):
+            raise validation(
+                "This split would make the child's lineage its own ancestor.",
+                code="SPLIT_CYCLE")
+        existing = conn.execute(
+            "SELECT allocated_litres FROM batch_splits WHERE parent_batch_id=?",
+            (parent_batch_id,)).fetchall()
+        reserved = sum((Decimal(r["allocated_litres"]) for r in existing),
+                       Decimal(0))
         if (reserved + allocated) > opening:
             raise validation(
                 "Child allocation exceeds the parent remainder.",
@@ -694,6 +771,67 @@ def list_splits(store: Store, actor: Actor, parent_batch_id) -> list:
     require_batch_access(store, actor, parent_batch_id)
     return [dict(r) for r in store.q(
         "SELECT * FROM batch_splits WHERE parent_batch_id=?", (parent_batch_id,))]
+
+
+def merge_batches(store: Store, actor: Actor, *, surviving_batch_id,
+                  merged_batch_id, reason="") -> dict:
+    """PR-08: link two batches by an explicit, reasoned merge.
+
+    The merged batch's contents henceforth belong to the surviving batch's
+    lineage; the merged batch closes in the same transaction.  Openings,
+    splits, consignments and revisions of both batches are history and are
+    never rewritten (ADR 13).  This is a preparer act - distinct from
+    duplicate detection, which never merges similar cases automatically.
+    """
+    survivor = require_batch_access(store, actor, surviving_batch_id)
+    merged = require_batch_access(store, actor, merged_batch_id)
+    if survivor["project_id"] != merged["project_id"]:
+        raise validation("Merged batches must share a project.",
+                         code="MERGE_CROSS_PROJECT")
+    auth.check_action(store, actor, "lineage_merge",
+                      project_id=survivor["project_id"])
+    if surviving_batch_id == merged_batch_id:
+        raise validation("A batch cannot merge into itself.", code="MERGE_SELF")
+    if not _text(reason):
+        raise missing_basis("reason")
+    merge_id = new_id("MRG")
+    with store.tx() as conn:
+        if conn.execute("SELECT id FROM batch_merges WHERE merged_batch_id=?",
+                        (merged_batch_id,)).fetchone():
+            raise validation("This batch has already been merged away.",
+                             code="BATCH_ALREADY_MERGED")
+        if conn.execute("SELECT id FROM batch_merges WHERE merged_batch_id=?",
+                        (surviving_batch_id,)).fetchone():
+            raise validation(
+                "The surviving batch has itself been merged away; merge "
+                "into the batch that absorbed it.",
+                code="SURVIVOR_MERGED_AWAY")
+        executor = lambda sql, params: conn.execute(sql, params).fetchall()
+        if merged_batch_id in _ancestors(executor, surviving_batch_id):
+            raise validation(
+                "Merging an ancestor into its descendant would cycle the "
+                "lineage.",
+                code="MERGE_CYCLE")
+        stamp = now_iso()
+        conn.execute(
+            "INSERT INTO batch_merges(id,surviving_batch_id,merged_batch_id,"
+            "reason,created_by_person,created_at) VALUES(?,?,?,?,?,?)",
+            (merge_id, surviving_batch_id, merged_batch_id, _text(reason),
+             actor.person_id, stamp))
+        conn.execute(
+            "UPDATE batches SET status='closed', closed_at=? WHERE id=?",
+            (stamp, merged_batch_id))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=survivor["project_id"],
+                           actor_person_id=actor.person_id,
+                           action="BATCH_MERGED", entity_type="batch_merge",
+                           entity_id=merge_id,
+                           payload={"surviving": surviving_batch_id,
+                                    "merged": merged_batch_id,
+                                    "reason": _text(reason)})
+    return {"merge_id": merge_id, "surviving_batch_id": surviving_batch_id,
+            "merged_batch_id": merged_batch_id,
+            "lineage": batch_lineage(store, actor, surviving_batch_id)}
 
 
 # ------------------------------------------- duplicate detection (PRD 04)

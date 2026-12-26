@@ -350,9 +350,21 @@ def compare_revisions(store: Store, actor: Actor, from_revision_id,
     add("evidence_inventory", "artefact_digests",
         {r["id"]: r["raw_digest"] for r in ea},
         {r["id"]: r["raw_digest"] for r in eb})
+    aa_assert = a.get("declaration_assertion") or {}
+    bb_assert = b.get("declaration_assertion") or {}
+    add("declaration_assertion", "assertion",
+        aa_assert.get("assertion"), bb_assert.get("assertion"))
+    # PR-08 (ADR 13): kind is preparer-attested; surface physical edits
+    # hiding under an administrative label instead of gating them (a
+    # transcription fix legitimately edits a physical field).
+    physical = sorted({d["area"] for d in diffs} &
+                      {"quantity", "assets", "declarations"})
     return {"batch_id": a["batch_id"],
             "from_revision_id": from_revision_id,
             "to_revision_id": to_revision_id,
             "from_revision_no": a["revision_no"],
             "to_revision_no": b["revision_no"],
-            "changed": bool(diffs), "diffs": diffs}
+            "changed": bool(diffs), "diffs": diffs,
+            "physical_areas_changed": physical,
+            "administrative_with_physical_change": bool(
+                b.get("kind") == "administrative" and physical)}

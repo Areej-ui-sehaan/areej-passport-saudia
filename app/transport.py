@@ -68,6 +68,12 @@ def create_consignment(store: Store, actor: Actor, *, batch_id, dispatch_ref,
     batch = cases.require_batch_access(store, actor, batch_id)
     auth.check_action(store, actor, "transport_dispatch",
                       project_id=batch["project_id"])
+    # PR-08 (ADR 13): a closed (e.g. merged-away) batch asserts no new
+    # movements.  Actuals arriving after closure are unaffected - they are
+    # reports about the past, recorded through actuals.py.
+    if batch.get("status") == "closed":
+        raise validation("A closed batch cannot dispatch a new consignment.",
+                         code="BATCH_CLOSED")
     if not dispatch_ref or not str(dispatch_ref).strip():
         raise missing_basis("dispatch_ref")
     raw = declared_litres_raw if declared_litres_raw is not None else declared_litres
