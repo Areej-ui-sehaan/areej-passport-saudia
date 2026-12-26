@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 161 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6)
+python3 -m unittest discover -s tests -v          # 175 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -72,6 +72,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 161 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 7: Declaration audit (PR-07)
+
+[docs/pr-7.md](docs/pr-7.md) describes the PR-07 audit pass over the PR-2 declaration slice: an explicit completeness assertion so an empty declaration list cannot pass silently, capture-time status coherence (restricted⇔reference, disclosed⇔assertion) and duplicate refusal, and restricted-disclosure access derived server-side from actor grants — the HTTP endpoints no longer honour a client-supplied access flag. ADR 12 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 175 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 

@@ -40,6 +40,9 @@ class StatusFixture(unittest.TestCase):
         cases.set_quantity(self.store, self.preparer, revision_id=self.rev,
                            raw="12 kL", state="measured",
                            measurement_source="Tank gauge (fictional)")
+        # PR-07 (ADR 12): explicit declaration of none for the empty list.
+        cases.set_declaration_assertion(self.store, self.preparer,
+                                        revision_id=self.rev, assertion="none")
         self._positive_assessment()
 
     def _positive_assessment(self, version_id=None, actor_officer=None):

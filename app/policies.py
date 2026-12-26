@@ -321,13 +321,17 @@ def _input_snapshot(store: Store, revision_id) -> dict:
     return {"revision": dict(row) if row else None,
             "quantity": dict(q) if q else None,
             "declarations": [dict(d) for d in decls],
+            # PR-07 (ADR 12): the assertion is part of the evaluated input,
+            # so a changed assertion changes the digest.
+            "declaration_assertion": cases.get_declaration_assertion(
+                store, revision_id),
             "evidence": [dict(e) for e in evs],
             "custody": custody.custody_completeness(store, revision_id)}
 
 
 
 def _evaluate(store, actor, revision_id, batch, rule, params, *,
-              reviewer_can_access_restricted=False) -> dict:
+              reviewer_can_access_restricted=False, checklist="contractor") -> dict:
     kind = rule["evaluator_kind"]
     base = {"rule_code": rule["rule_code"], "clause_ref": rule["clause_ref"],
             "stage": rule["stage"], "checklist": rule["checklist"],
@@ -366,11 +370,26 @@ def _evaluate(store, actor, revision_id, batch, rule, params, *,
         comp = cases.declaration_completeness(
             store, revision_id,
             reviewer_can_access_restricted=reviewer_can_access_restricted)
-        return {**base, "outcome": "satisfied" if comp["complete"] else "unknown",
+        codes = [b["code"] for b in comp["blockers"]]
+        # ADR 12: the contractor (seal) view records a properly referenced
+        # restricted disclosure as declared; the reviewer view (utility /
+        # both) still requires server-derived access. Unknown components
+        # and missing assertions block at every checklist.
+        restricted_only = bool(codes) and all(
+            c == "RESTRICTED_DISCLOSURE_INACCESSIBLE" for c in codes)
+        if comp["complete"]:
+            outcome, rationale = "satisfied", "Declarations complete."
+        elif restricted_only and checklist == "contractor":
+            outcome = "satisfied"
+            rationale = ("Restricted disclosure recorded with reference; "
+                         "authorised-reviewer access is still required to "
+                         "satisfy this check at review.")
+        else:
+            outcome = "unknown"
+            rationale = "Declaration completeness blocked (see actual)."
+        return {**base, "outcome": outcome,
                 "source": "batch_declarations",
-                "actual": [b["code"] for b in comp["blockers"]],
-                "rationale": ("Declarations complete." if comp["complete"] else
-                              "Declaration completeness blocked (see actual).")}
+                "actual": codes, "rationale": rationale}
     if kind == "CUSTODY_COMPLETE":
         comp = custody.custody_completeness(store, revision_id)
         return {**base, "outcome": "satisfied" if comp["complete"] else "unknown",
@@ -445,7 +464,10 @@ def _route_for_project(store: Store, project_id) -> str:
 def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
                checklist="contractor", event_class=None, route=None,
                policy_key=None, as_of=None,
-               reviewer_can_access_restricted=False) -> dict:
+               reviewer_can_access_restricted=None) -> dict:
+    # ``None`` (the HTTP/default path) derives restricted access from the
+    # actor's grants server-side (PR-07, ADR 12); an explicit bool remains
+    # available to trusted in-process callers only.
     stage = (stage or "SUBMISSION").upper()
     if stage not in STAGES:
         raise validation("stage is not recognised.", allowed=sorted(STAGES))
@@ -458,6 +480,9 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
         raise concealed_not_found()
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "checks_run", project_id=batch["project_id"])
+    if reviewer_can_access_restricted is None:
+        reviewer_can_access_restricted = cases.actor_can_access_restricted(
+            store, actor, revision_id)
     ev_class = event_class or rev["source"] or batch.get("event_purpose") or ""
     route_val = route if route is not None else _route_for_project(store, batch["project_id"])
     pol = active_policy(store, policy_key=policy_key, event_class=ev_class,
@@ -468,6 +493,7 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
         "event_class": ev_class, "route": route_val,
         "quantity": snapshot["quantity"],
         "declarations": snapshot["declarations"],
+        "declaration_assertion": snapshot["declaration_assertion"],
         "evidence": snapshot["evidence"],
         "custody_complete": snapshot["custody"]["complete"],
         "custody_unresolved": snapshot["custody"]["unresolved_sample_ids"]}))
@@ -498,7 +524,8 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
             params = json.loads(rule["params_json"] or "{}")
             result = _evaluate(store, actor, revision_id, batch, rule, params,
                                reviewer_can_access_restricted=
-                               reviewer_can_access_restricted)
+                               reviewer_can_access_restricted,
+                               checklist=checklist)
             applies_ec = params.get("applies_event_class")
             applies_route = params.get("applies_route")
             if ((applies_ec and ev_class and applies_ec != ev_class)

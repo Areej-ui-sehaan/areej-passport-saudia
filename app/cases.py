@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import auth, projects
 from .auth import Actor
 from .db import Store
-from .errors import validation, missing_basis, concealed_not_found
+from .errors import ApiError, validation, missing_basis, concealed_not_found
 from .quantities import (parse_volume, parse_decimal, parse_numeric_value,
                          litres_to_str, is_rate_unit, RATE_UNITS, VOLUME_UNITS,
                          derive_volume_from_rate, coerce_state)
@@ -249,6 +249,7 @@ def get_revision(store: Store, actor: Actor, revision_id) -> dict:
     out["quantity"] = dict(q) if q else None
     out["declarations"] = [dict(r) for r in store.q(
         "SELECT * FROM batch_declarations WHERE revision_id=?", (revision_id,))]
+    out["declaration_assertion"] = get_declaration_assertion(store, revision_id)
     return out
 
 
@@ -614,85 +615,11 @@ def set_quantity(store: Store, actor: Actor, *, revision_id, raw=None, unit=None
 
 
 # ------------------------------------------------------------- declaration (PR-07)
-def add_declaration(store: Store, actor: Actor, *, revision_id, additive_name,
-                    product_id="", supplier="", sds_version="",
-                    reported_amount=None, unit="L", source="",
-                    completeness_assertion="", restricted_ref=None,
-                    status=None) -> dict:
-    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
-    if not rev:
-        raise concealed_not_found()
-    require_unsealed(dict(rev))
-    batch = require_batch_access(store, actor, rev["batch_id"])
-    auth.check_action(store, actor, "declaration_record",
-                      project_id=batch["project_id"])
-    if not additive_name or not str(additive_name).strip():
-        raise missing_basis("additive_name")
-    if reported_amount is not None and str(reported_amount).strip():
-        amt_text = str(reported_amount).strip()
-        # Accept either a bare number (unit supplied separately) or a full
-        # quantity string such as "5 L" / "0.2 kL".
-        vol = parse_volume(amt_text if any(c.isalpha() for c in amt_text)
-                           else f"{amt_text} {unit}")
-        if vol.litres is None:
-            raise validation("Reported amount cannot be a rate unit.",
-                             field="reported_amount")
-        amount = litres_to_str(vol.litres)
-        unit_used = vol.unit
-    else:
-        amount, unit_used = None, (unit or "L").upper()
-    if status is not None:
-        status = str(status).lower()
-        if status not in {"unknown", "declared", "disclosed", "restricted"}:
-            raise validation("declaration status is not recognised.",
-                             allowed=["unknown", "declared", "disclosed",
-                                      "restricted"])
-    elif restricted_ref:
-        status = "restricted"
-    elif completeness_assertion:
-        status = "disclosed"
-    else:
-        status = "declared"
-    dec_id = new_id("DEC")
-    with store.tx() as conn:
-        conn.execute(
-            "INSERT INTO batch_declarations(id,revision_id,additive_name,product_id,"
-            "supplier,sds_version,reported_amount,unit,source,completeness_assertion,"
-            "restricted_ref,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (dec_id, revision_id, str(additive_name).strip(), product_id or "",
-             supplier or "", sds_version or "", amount, unit_used, source or "",
-             completeness_assertion or "", restricted_ref or None, status, now_iso()))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=batch["project_id"], actor_person_id=actor.person_id,
-                           action="DECLARATION_RECORDED", entity_type="declaration",
-                           entity_id=dec_id,
-                           payload={"additive": str(additive_name).strip(),
-                                    "status": status})
-    return get_revision(store, actor, revision_id)
-
-
-def declaration_completeness(store: Store, revision_id, *,
-                             reviewer_can_access_restricted=False) -> dict:
-    """PR-07: a restricted disclosure cannot satisfy a required check the
-    reviewer lacks access to; an unknown component stays visible but blocks."""
-    blockers = []
-    for d in store.q("SELECT * FROM batch_declarations WHERE revision_id=?",
-                     (revision_id,)):
-        if d["status"] == "unknown":
-            blockers.append({
-                "code": "UNKNOWN_COMPONENT",
-                "declaration_id": d["id"],
-                "message": "An additive is recorded as unknown; it stays visible "
-                           "and cannot satisfy a completeness check.",
-                "additive_name": d["additive_name"]})
-        if d["restricted_ref"] and not reviewer_can_access_restricted:
-            blockers.append({
-                "code": "RESTRICTED_DISCLOSURE_INACCESSIBLE",
-                "declaration_id": d["id"],
-                "message": "A required check cannot be satisfied: the authorised "
-                           "reviewer lacks access to the restricted disclosure.",
-                "restricted_ref": d["restricted_ref"]})
-    return {"complete": not blockers, "blockers": blockers}
+# Implementation extracted to app/declarations.py (PR-7, ADR 12); the names
+# are re-exported into this module's namespace for existing call sites.
+from .declarations import (add_declaration, actor_can_access_restricted,
+                           declaration_completeness, get_declaration_assertion,
+                           set_declaration_assertion)
 
 
 # ------------------------------------------------------------- lineage (PR-08)

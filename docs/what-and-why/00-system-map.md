@@ -24,6 +24,13 @@
 > Indian grouping, while `cases.set_quantity` enforces unit retention,
 > state/value coherence, ordered windows with originals retained, validated
 > precision/time-zone, and a recorded rate basis for rate derivation.
+>
+> PR-7 is the PR-07 audit (ADR 12): declaration capture enforces status
+> coherence and duplicate refusal, an explicit `none`/`complete` assertion
+> makes empty lists honest, and restricted-disclosure access is derived
+> from actor grants server-side (new `restricted_disclosure_access`
+> action) instead of client-supplied flags, with the contractor seal view
+> recording restricted entries pending reviewer evaluation.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

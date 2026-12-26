@@ -32,7 +32,10 @@ parent remainder.
   binds; ambiguity blocks unpinned resolution.)*
 - Declarations keep `status` (`unknown/declared/disclosed/restricted`) and a
   `restricted_ref`; the completeness check is explicit and never infers a passing
-  default from an unknown additive.
+  default from an unknown additive. *(Hardened in PR-7/ADR 12: status coherence
+  at capture, duplicate refusal, a revision-level `none`/`complete` assertion
+  so an empty list cannot pass silently, and restricted access derived from
+  actor grants server-side instead of a client-supplied flag.)*
 - `batch_splits` reserves `allocated_litres` from the parent opening. The
   reservation runs inside `store.tx()` so it is atomic: total reserved must stay
   ≤ parent opening; a second allocation for the same child is rejected (reserved
