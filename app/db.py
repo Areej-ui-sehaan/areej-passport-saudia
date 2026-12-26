@@ -674,7 +674,13 @@ CREATE TABLE IF NOT EXISTS signed_artefacts (
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
 """
+
+from .schema_iter6 import ITER6_SCHEMA
+
+SCHEMA += ITER6_SCHEMA
+
 
 
 class Store:
