@@ -19,7 +19,7 @@ import hmac
 import json
 from datetime import timedelta
 
-from . import auth, cases, policies, projects, submissions
+from . import auth, cases, holds as holdsvc, policies, projects, submissions
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
@@ -154,6 +154,14 @@ def create_challenge(store: Store, actor: Actor, *, revision_id, intent,
                 declared_omissions=context["declared_omissions"],
                 policy_version_id=context["policy_version_id"])
             preview["manifest_digest"] = submissions.manifest_digest(manifest)
+    # §18: bind the preview to the covering scope epochs so completion can
+    # tell whether a protective hold landed after this preview.
+    try:
+        ctx_epochs = holdsvc.batch_context(store, batch, revision_id)
+        context["scope_epochs"] = holdsvc.current_epochs(
+            store, holdsvc.candidate_tuples(ctx_epochs))
+    except Exception:
+        context["scope_epochs"] = {}
     deleg = delegation_ref or _delegation_ref(store, actor, batch["project_id"], role_ref)
     token = new_token()
     chal_id = new_id("CHAL")
@@ -251,12 +259,50 @@ def _load_usable_challenge(store, actor, chal, token) -> dict:
     return chal
 
 
+def _block_for_holds(store: Store, actor: Actor, batch, revision_id, *, action,
+                     entity_type, entity_id, extra_payload=None):
+    """§18 race guard: a covering protective hold committed before this
+    positive confirmation wins for current reliance.  The attempt itself is
+    audited so both the hold and the attempted action remain reconstructible.
+    Receipt acknowledgements are not positive confirmations and may proceed."""
+    covering = holdsvc.covering_holds(store, batch, revision_id=revision_id)
+    if not covering:
+        return
+    hold_ids = [h["id"] for h in covering]
+    payload = {"hold_ids": hold_ids, "blocked_for_current_reliance": True}
+    payload.update(extra_payload or {})
+    with store.tx() as conn:
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=batch["project_id"],
+                           actor_person_id=actor.person_id, action=action,
+                           entity_type=entity_type, entity_id=entity_id,
+                           payload=payload)
+    raise ApiError(409, "HOLD_ACTIVE",
+                   "A protective hold covers this scope and wins for current "
+                   "reliance; the confirmation was not recorded as a positive act.",
+                   next_actions=["USE_DIRECT_CONTACT", "AWAIT_HOLD_REVIEW"],
+                   hold_ids=hold_ids, current_status="HELD")
+
+
 def complete_signing(store: Store, actor: Actor, *, challenge_id,
                      challenge_token, provider_name="", provider_proof_ref="") -> dict:
     chal = _load_usable_challenge(store, actor, _challenge_or_404(store, challenge_id),
                                   challenge_token)
     digest, batch = _freshness_check(store, chal)
     auth.check_action(store, actor, "signing_complete", project_id=batch["project_id"])
+    if chal["intent"] != "RECEIPT_ACKNOWLEDGEMENT":
+        # Audit-and-stale the challenge inside _block_for_holds' caller-visible
+        # failure: mark stale first via a dedicated transaction.
+        covering_now = holdsvc.covering_holds(store, batch,
+                                              revision_id=chal["revision_id"])
+        if covering_now:
+            with store.tx() as conn:
+                conn.execute("UPDATE signing_challenges SET status='stale' WHERE id=?",
+                             (challenge_id,))
+            _block_for_holds(store, actor, batch, chal["revision_id"],
+                             action="SIGNING_BLOCKED_BY_HOLD",
+                             entity_type="signing_challenge", entity_id=challenge_id,
+                             extra_payload={"intent": chal["intent"]})
     proof_src = {"challenge_id": chal["id"], "token_hash": chal["token_hash"],
                  "signer": actor.person_id, "org": actor.acting_org_id,
                  "manifest_digest": digest, "intent": chal["intent"],
@@ -413,6 +459,12 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
                            "The recorder cannot become the issuer of an external "
                            "authorisation; name the actual issuing authority.",
                            next_actions=["NAME_EXTERNAL_ISSUER"])
+        _block_for_holds(store, actor, batch, revision_id,
+                         action="DECISION_BLOCKED_BY_HOLD",
+                         entity_type="decision",
+                         entity_id=external_ref or "external_authorisation",
+                         extra_payload={"intent": intent,
+                                        "external_ref": external_ref or ""})
     conds = _norm_conditions(conditions)
     unmet = [c for c in conds if not c["met"]]
     if is_auth:
@@ -458,6 +510,11 @@ def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
                        "The recorder cannot verify their own recorded decision; "
                        "an independent authorised officer must verify it.",
                        next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    if dec["is_authorisation"]:
+        _block_for_holds(store, actor, batch, dec["revision_id"],
+                         action="DECISION_VERIFICATION_BLOCKED_BY_HOLD",
+                         entity_type="decision", entity_id=decision_id,
+                         extra_payload={"intent": dec["intent"]})
     unmet = [c for c in dec["conditions"] if not c.get("met")]
     if dec["is_authorisation"]:
         reliance = "blocked_conditions" if unmet else "verified_external_authorisation"

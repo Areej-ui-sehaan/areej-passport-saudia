@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import auth, authority, cases, native_evidence, policies, projects, transport
+from . import (actuals, auth, authority, cases, followups, holds, native_evidence,
+               policies, projects, signing, transport)
 from .db import Store
 from .util import new_id, now_dt, now_iso
 
@@ -105,17 +106,27 @@ def seed_demo(store: Store) -> dict:
         (ROHAN, "utility_reviewer",
          ["search", "assessment_run", "instrument_record", "checks_run",
           "review_assign", "review_question", "decision_record", "receipt_record",
-          "signing_challenge", "signing_complete", "signing_refuse", "policy_approve"]),
+          "signing_challenge", "signing_complete", "signing_refuse", "policy_approve",
+          "hold_report", "hold_confirm", "escalation_record", "execution_report",
+          "closeout_run", "followup_admin", "followup_assign", "followup_report",
+          "dispute_open", "dispute_review"]),
         (MEERA, "utility_decision_officer",
          ["search", "finding_record", "assessment_run", "instrument_record",
           "checks_run", "exception_record", "review_assign", "review_question",
           "decision_record", "decision_verify", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse",
-          "policy_approve", "native_evidence_record", "native_evidence_verify"]),
+          "policy_approve", "native_evidence_record", "native_evidence_verify",
+          "hold_report", "hold_programme", "hold_confirm", "hold_broaden",
+          "hold_release", "escalation_record", "execution_report", "closeout_run",
+          "closeout_exception", "followup_admin", "followup_assign",
+          "followup_report", "dispute_open", "dispute_review"]),
         (KABIR, "records_officer",
          ["search", "export_metadata", "evidence_verify", "checks_run",
           "decision_verify", "policy_approve", "native_evidence_record",
-          "native_evidence_verify"]),
+          "native_evidence_verify", "hold_report", "hold_confirm", "hold_release",
+          "escalation_record", "execution_report", "closeout_run",
+          "followup_admin", "followup_assign", "followup_report", "dispute_open",
+          "dispute_review"]),
     ]:
         auth.issue_grant(store, util_admin, organisation_id=UTIL_ORG, person_id=person_id,
                          role=role, actions=actions, starts_at=start, expires_at=end,
@@ -247,6 +258,64 @@ def seed_demo(store: Store) -> dict:
         raw_content=b"fictional external order bytes (demo)",
         media_type="application/pdf", batch_revision_id=batch["revisions"][0]["id"],
         note="Imported via contractor account; verification pending (fictional)")
+
+    # PR-4 fictional Iteration 6 fixture on the seeded batch: a verified
+    # external authorisation (A-6 style), a reported 4.5 kL network movement,
+    # a verbal stop recorded as a protective hold with a separate field
+    # cessation confirmation, a 700 L retained observation (0.5 kL untouched
+    # + 0.2 kL returned), a complete closeout and an open follow-up whose
+    # missing report stays "Unknown".
+    seed_rev = batch["revisions"][0]["id"]
+    win_from = (now_dt() - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    win_to = (now_dt() + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    demo_dec = signing.record_decision(
+        store, reviewer, revision_id=seed_rev, intent="EXTERNAL_AUTHORISATION",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Order A-6 (fictional)",
+        external_ref="A-6 (fictional)", point_ref="P-2",
+        quantity_basis="12000 L", effective_from=win_from, effective_to=win_to,
+        conditions=[{"code": "NETWORK_READY", "description":
+                     "Network prerequisites recorded (fictional)", "met": True}])
+    signing.verify_decision(store, officer, demo_dec["id"])
+    actuals.record_execution_report(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        bucket="NETWORK_MOVEMENT", route="INDUSTRIAL_NETWORK",
+        started_at=(now_dt() - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+        ended_at=(now_dt() - timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+        quantity_raw="4.5 kL", quantity_basis="Flow meter total (fictional)",
+        operator_ref="Shift operator (fictional)", receiving_point="P-2",
+        source_ref="RCPT-NET-1 (fictional)",
+        deviations_text="None reported (fictional)")
+    demo_hold = holds.record_hold(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        scope_type="BATCH", kind="reported_direction", source="call",
+        concern_text="Verbal stop direction received at site (fictional)",
+        source_event_ref="CALL-1640-DEMO", contact_ref="Duty phone (fictional)",
+        occurred_at=(now_dt() - timedelta(minutes=30)).isoformat().replace("+00:00", "Z"),
+        backup_ref="Duty backup records desk (fictional)",
+        backup_person_id=KABIR, backup_org_id=UTIL_ORG)
+    holds.record_field_confirmation(
+        store, preparer, demo_hold["id"], cessation_status="ceased",
+        observed_at=(now_dt() - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+        method="call", source_ref="Field log (fictional)",
+        note="Cessation reported separately; the hold itself is not lifted (fictional)")
+    actuals.record_execution_report(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        bucket="RETAINED_OBSERVED", route="RETAINED",
+        started_at=now_dt().isoformat().replace("+00:00", "Z"),
+        quantity_raw="700 L", quantity_basis="Tank gauge (fictional)",
+        operator_ref="Shift operator (fictional)", receiving_point="T-9",
+        source_ref="GAUGE-RETAINED-DEMO (fictional)")
+    actuals.create_closeout(
+        store, officer, batch["id"], revision_id=seed_rev,
+        tolerance_litres_raw="500 L",
+        tolerance_basis_ref="Demo tolerance basis (fictional)")
+    demo_definition = followups.create_definition(
+        store, officer, project_id=project_id, code="DEMO-FOLLOWUP-7D",
+        title="Seven-day observation window (fictional)",
+        definition_ref="Utility-approved demo definition (fictional)", window_days=7)
+    followups.assign_followup(
+        store, officer, batch_id=batch["id"], definition_id=demo_definition["id"],
+        revision_id=seed_rev, assignee_person_id=ROHAN, assignee_org_id=UTIL_ORG)
     return _summary(store)
 
 

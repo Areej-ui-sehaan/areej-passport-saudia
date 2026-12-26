@@ -6,6 +6,13 @@
 > `reviews.py` (PR-14) and typed `decisions` (PR-16) beside it, and
 > `native_evidence.py` (PR-38) keeping external artefact kinds distinct.
 > Sealed revisions are immutable in `cases.py`/`custody.py`/`evidence.py`.
+>
+> PR-4 additions (Iteration 6, signed decision) are recorded in ADR 08–09:
+> `status.py` (PR-17) derives current reliance from `signing.py` decisions,
+> `holds.py` (PR-18/19) imposes protective holds that win the §18 signing
+> race, `actuals.py` (PR-20/21) records executions and immutable closeouts
+> over the transport ledger, and `followups.py`/`disputes.py` (PR-22/23)
+> keep missing reports "Unknown" and closed records disputable.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

@@ -15,10 +15,11 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import (auth, authority, cases, custody, evidence,
-               native_evidence, policies, projects, reviews, signing,
-               submissions, transport)
+from . import (actuals, auth, authority, cases, custody, disputes, evidence,
+               followups, holds, native_evidence, policies, projects, reviews,
+               signing, status as statussvc, submissions, transport)
 from .db import Store
+from .http_iter6 import Iter6Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -30,7 +31,7 @@ def dev_mode_enabled() -> bool:
     return os.environ.get("BATCH_PASSPORT_DEV_MODE", "") in {"1", "true", "True"}
 
 
-class Router:
+class Router(Iter6Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -237,10 +238,67 @@ class Router:
             lambda a, p, q, b: (200, native_evidence.get_signed_artefact(self.store, a, p["artefact_id"])))
         r("POST", "/v1/signed-artefacts/{artefact_id}/verify", self.verify_artefact)
         r("GET", "/v1/section63-inventory", self.section63_inventory)
+        # PR-4 (Iteration 6): current status, holds, escalation (PR-17/18/19)
+        r("GET", "/v1/batches/{batch_id}/status", self.batch_status)
+        r("GET", "/v1/statuses", self.list_statuses)
+        r("POST", "/v1/batches/{batch_id}/status-snapshots", self.create_snapshot)
+        r("GET", "/v1/batches/{batch_id}/status-snapshots", self.list_snapshots)
+        r("POST", "/v1/batches/{batch_id}/holds", self.record_hold)
+        r("GET", "/v1/batches/{batch_id}/holds",
+            lambda a, p, q, b: (200, {"items": holds.list_holds(self.store, a, p["batch_id"])}))
+        r("GET", "/v1/holds/{hold_id}",
+            lambda a, p, q, b: (200, holds.get_hold(self.store, a, p["hold_id"])))
+        r("POST", "/v1/holds/{hold_id}/confirm", self.confirm_hold)
+        r("POST", "/v1/holds/{hold_id}/acknowledge", self.acknowledge_hold)
+        r("POST", "/v1/holds/{hold_id}/correct-scope", self.correct_hold_scope)
+        r("POST", "/v1/holds/{hold_id}/field-confirmations", self.record_field_confirmation)
+        r("POST", "/v1/holds/{hold_id}/release", self.release_hold)
+        r("POST", "/v1/holds/{hold_id}/escalations", self.create_escalation)
+        r("GET", "/v1/holds/{hold_id}/escalations", self.list_escalations)
+        r("GET", "/v1/escalation-notices/{notice_id}",
+            lambda a, p, q, b: (200, holds.get_escalation_notice(self.store, a, p["notice_id"])))
+        r("POST", "/v1/escalation-notices/{notice_id}/attempts", self.record_escalation_attempt)
+        r("POST", "/v1/escalation-notices/{notice_id}/acknowledge", self.acknowledge_escalation)
+        r("POST", "/v1/escalation-notices/{notice_id}/assign-backup", self.assign_backup)
+        r("POST", "/v1/escalation-notices/{notice_id}/reconcile", self.reconcile_escalation)
+        # PR-20 execution actuals + PR-21 closeout
+        r("POST", "/v1/batches/{batch_id}/execution-reports", self.record_execution)
+        r("GET", "/v1/batches/{batch_id}/execution-reports",
+            lambda a, p, q, b: (200, {"items": actuals.list_execution_reports(self.store, a, p["batch_id"])}))
+        r("GET", "/v1/execution-reports/{execution_id}",
+            lambda a, p, q, b: (200, actuals.get_execution_report(self.store, a, p["execution_id"])))
+        r("POST", "/v1/execution-reports/{execution_id}/amendments", self.amend_execution)
+        r("POST", "/v1/execution-reports/{execution_id}/incident-review", self.record_incident_review)
+        r("POST", "/v1/batches/{batch_id}/closeout-runs", self.create_closeout)
+        r("GET", "/v1/batches/{batch_id}/closeout-runs",
+            lambda a, p, q, b: (200, {"items": actuals.list_closeouts(self.store, a, p["batch_id"])}))
+        r("GET", "/v1/closeout-runs/{closeout_id}",
+            lambda a, p, q, b: (200, actuals.get_closeout(self.store, a, p["closeout_id"])))
+        # PR-22 follow-up
+        r("POST", "/v1/followup-definitions", self.create_followup_definition)
+        r("GET", "/v1/followup-definitions",
+            lambda a, p, q, b: (200, {"items": followups.list_definitions(self.store, a, q.get("project_id") or "")})
+            if q.get("project_id") else (_ for _ in ()).throw(validation("project_id query parameter is required.")))
+        r("POST", "/v1/batches/{batch_id}/followup-assignments", self.assign_followup)
+        r("GET", "/v1/batches/{batch_id}/followup-assignments",
+            lambda a, p, q, b: (200, {"items": followups.list_assignments(self.store, a, p["batch_id"])}))
+        r("GET", "/v1/followup-assignments/{assignment_id}",
+            lambda a, p, q, b: (200, followups.get_assignment(self.store, a, p["assignment_id"])))
+        r("POST", "/v1/followup-assignments/{assignment_id}/outcomes", self.record_followup_outcome)
+        # PR-23 disputes
+        r("POST", "/v1/batches/{batch_id}/disputes", self.create_dispute)
+        r("GET", "/v1/batches/{batch_id}/disputes",
+            lambda a, p, q, b: (200, {"items": disputes.list_disputes(self.store, a, p["batch_id"])}))
+        r("GET", "/v1/disputes/{dispute_id}",
+            lambda a, p, q, b: (200, disputes.get_dispute(self.store, a, p["dispute_id"])))
+        r("POST", "/v1/disputes/{dispute_id}/evidence", self.add_dispute_evidence)
+        r("POST", "/v1/disputes/{dispute_id}/counterstatement", self.record_counterstatement)
+        r("POST", "/v1/disputes/{dispute_id}/assign-reviewer", self.assign_dispute_reviewer)
+        r("POST", "/v1/disputes/{dispute_id}/resolve", self.resolve_dispute)
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-3",
+        return 200, {"status": "ok", "release": "pr-4",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -906,5 +964,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-3 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-4 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()
