@@ -1,0 +1,170 @@
+"""Fictional two-organisation Maharashtra fixture (PRD 20 flavour, PR-1 slice).
+
+Everything here is invented: organisations, people, the TTC-demo site,
+instruments O-1/N-2 and the receiving point P-2.  No real operator is
+represented as accepting commissioning water.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from . import auth, authority, projects
+from .db import Store
+from .util import new_id, now_dt, now_iso
+
+EPC_ORG = "ORG-EPC-DEMO"
+UTIL_ORG = "ORG-UTIL-DEMO"
+DEV_ORG = "ORG-DEV-DEMO"
+ISSUER_ORG = "ORG-ISSUER-DEMO"
+ASHA = "PER-ASHA-DEMO"      # EPC contractor preparer
+NIKHIL = "PER-NIKHIL-DEMO"  # EPC contractor signatory (MFA)
+FARAH = "PER-FARAH-DEMO"    # EPC org admin (MFA)
+ROHAN = "PER-ROHAN-DEMO"    # utility reviewer
+MEERA = "PER-MEERA-DEMO"    # utility decision officer (MFA)
+KABIR = "PER-KABIR-DEMO"    # utility records officer (MFA)
+DEMO_PEOPLE = [
+    (ASHA, "asha.preparer@epc.example", "Asha (fictional EPC preparer)", EPC_ORG, "contractor_preparer", 0),
+    (NIKHIL, "nikhil.signatory@epc.example", "Nikhil (fictional EPC signatory)", EPC_ORG, "contractor_signatory", 1),
+    (FARAH, "farah.admin@epc.example", "Farah (fictional EPC admin)", EPC_ORG, "org_admin", 1),
+    (ROHAN, "rohan.reviewer@utility.example", "Rohan (fictional utility reviewer)", UTIL_ORG, "utility_reviewer", 0),
+    (MEERA, "meera.officer@utility.example", "Meera (fictional utility decision officer)", UTIL_ORG, "utility_decision_officer", 1),
+    (KABIR, "kabir.records@utility.example", "Kabir (fictional utility records officer)", UTIL_ORG, "records_officer", 1),
+]
+DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
+
+
+def seed_demo(store: Store) -> dict:
+    """Idempotent: calling twice returns the existing fixture."""
+    existing = store.q1("SELECT id FROM organisations WHERE id=?", (EPC_ORG,))
+    if existing:
+        return _summary(store)
+    now = now_iso()
+    orgs = [
+        (EPC_ORG, "Airoli Commissioning EPC Pvt. Ltd. (fictional)", "Airoli EPC", "contractor"),
+        (DEV_ORG, "Konkan Data Estates LLP (fictional)", "Data Estates (developer)", "developer"),
+        (UTIL_ORG, "Navi Mumbai Network & CETP Operator (fictional)", "Utility / CETP Operator", "utility"),
+        (ISSUER_ORG, "State Pollution Control Board - Issuer, TTC Region (fictional)", "Statutory Issuer (fictional)", "statutory_issuer"),
+    ]
+    with store.tx() as conn:
+        for org_id, legal, display, otype in orgs:
+            conn.execute(
+                "INSERT INTO organisations(id,legal_name,display_name,org_type,status,"
+                "verified_by,verified_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (org_id, legal, display, otype, "verified", FARAH, now, now))
+        for person_id, email, name, org_id, role, mfa in DEMO_PEOPLE:
+            conn.execute(
+                "INSERT INTO persons(id,email,display_name,mfa_enrolled,created_at)"
+                " VALUES(?,?,?,?,?)", (person_id, email, name, mfa, now))
+            conn.execute(
+                "INSERT INTO memberships(id,person_id,organisation_id,role,created_at)"
+                " VALUES(?,?,?,?,?)",
+                (new_id("MEM"), person_id, org_id, role, now))
+        store.append_event(conn, organisation_id=EPC_ORG, project_id=None,
+                           actor_person_id=FARAH, action="DEMO_FIXTURE_SEEDED",
+                           entity_type="organisation", entity_id=EPC_ORG,
+                           payload={"fixture": "TTC-DEMO fictional"})
+
+    # Actor handles for service-layer seeding (same code paths as HTTP).
+    def actor_for(person_id):
+        person = store.q1("SELECT * FROM persons WHERE id=?", (person_id,))
+        mems = store.q("SELECT * FROM memberships WHERE person_id=? AND status='active'",
+                       (person_id,))
+        return auth.Actor(person_id=person_id, display_name=person["display_name"],
+                          email=person["email"], acting_org_id=mems[0]["organisation_id"],
+                          roles={m["role"] for m in mems}, mfa_verified=True,
+                          session_id="seed")
+    admin = actor_for(FARAH)
+    util_admin = auth.Actor(person_id=MEERA, display_name="Meera", email="meera.officer@utility.example",
+                            acting_org_id=UTIL_ORG, roles={"utility_decision_officer", "org_admin"},
+                            mfa_verified=True, session_id="seed")
+    # Meera needs org_admin membership to issue utility grants - add it.
+    with store.tx() as conn:
+        conn.execute("INSERT INTO memberships(id,person_id,organisation_id,role,created_at)"
+                     " VALUES(?,?,?,?,?)",
+                     (new_id("MEM"), MEERA, UTIL_ORG, "org_admin", now))
+
+    preparer = actor_for(ASHA)
+    project = projects.create_project(
+        store, preparer, name="TTC Data Centre Extension - Commissioning Water (fictional)",
+        programme="IN-MH-TTC-DEMO",
+        parties={
+            "owner": {"organisation_id": DEV_ORG, "legal_name_snapshot": "Konkan Data Estates LLP (fictional)", "delegation_ref": DELEGATION},
+            "consent_holder": {"organisation_id": DEV_ORG, "legal_name_snapshot": "Konkan Data Estates LLP (fictional)"},
+            "epc_contractor": {"organisation_id": EPC_ORG, "delegation_ref": DELEGATION},
+            "preparer": {"person_id": ASHA, "organisation_id": EPC_ORG, "delegation_ref": DELEGATION},
+            "network_controller": {"organisation_id": UTIL_ORG, "delegation_ref": DELEGATION},
+            "destination_operator": {"organisation_id": UTIL_ORG, "delegation_ref": DELEGATION},
+            "statutory_issuer": {"organisation_id": ISSUER_ORG, "delegation_ref": "Issuer order O-1 (fictional)"},
+            # ehs_lead deliberately unresolved in the fixture draft.
+        })
+    project_id = project["id"]
+
+    start = (now_dt() - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    end = (now_dt() + timedelta(days=365)).isoformat().replace("+00:00", "Z")
+    for person_id, role, actions in [
+        (ROHAN, "utility_reviewer", ["search", "assessment_run", "instrument_record"]),
+        (MEERA, "utility_decision_officer", ["search", "finding_record", "assessment_run", "instrument_record"]),
+        (KABIR, "records_officer", ["search", "export_metadata"]),
+    ]:
+        auth.issue_grant(store, util_admin, organisation_id=UTIL_ORG, person_id=person_id,
+                         role=role, actions=actions, starts_at=start, expires_at=end,
+                         delegation_ref=DELEGATION, project_id=project_id)
+
+    profile = authority.create_profile(
+        store, admin, project_id=project_id, programme="IN-MH-TTC-DEMO",
+        facility_id="TTC-DC1", parcel_ref="PLOT-DEMO-9 (fictional, Rabale)", phase="PHASE-1",
+        receiving_point="P-2", route="INDUSTRIAL_NETWORK",
+        instrument_ref="O-1 (fictional)",
+        official_channel="Utility portal acknowledgement + duty phone (fictional contacts)",
+        suspension_scope="Network route at point P-2",
+        assets=[
+            {"external_id": "T-9", "asset_type": "SOURCE_TANK", "alias": "Tank T-9"},
+            {"external_id": "P-2", "asset_type": "RECEIVING_POINT", "alias": "Point P-2"},
+            {"external_id": "V-9", "asset_type": "VALVE", "alias": "Valve V-9"},
+        ],
+        change_reason="Initial fictional authority profile")
+    version_id = profile["versions"][0]["id"]
+    reviewer = actor_for(ROHAN)
+
+    # A15 fixture documents: membership + connection + domestic STP only.
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="membership", issuer_ref=UTIL_ORG,
+                                  source_ref="CETP membership certificate (fictional), no stream scope",
+                                  point_ref="P-2", verified=True)
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="connection", issuer_ref=UTIL_ORG,
+                                  source_ref="Drainage connection record N-2 (fictional)",
+                                  point_ref="P-2", verified=True)
+    dom = authority.record_instrument(
+        store, reviewer, profile_version_id=version_id, issuer_ref="MPCB-style issuer (fictional)",
+        instrument_type="DOMESTIC_STP_ORDER", source_ref="Order O-1 (fictional): domestic sewage only",
+        holder_org_id=DEV_ORG, parcel_ref="PLOT-DEMO-9", phase="PHASE-1", point_ref="P-2",
+        stream_category="DOMESTIC_SEWAGE", validity_mode="fixed",
+        printed_valid_from="2026-01-01", printed_valid_to="2027-12-31")
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="domestic_stp", issuer_ref="MPCB-style issuer (fictional)",
+                                  source_ref="O-1 domestic scope (fictional)",
+                                  phase="PHASE-1", point_ref="P-2",
+                                  stream_category="DOMESTIC_SEWAGE", verified=True)
+    officer = actor_for(MEERA)
+    authority.record_finding(store, officer, profile_version_id=version_id,
+                             decision="mismatch", instrument_id=dom["id"], phase="PHASE-1",
+                             point_ref="P-2", stream_category="DOMESTIC_SEWAGE",
+                             basis_ref="O-1 clause 2 (fictional): domestic sewage only",
+                             obligation="site")
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="generic_continuing_validity_rule",
+                                  source_ref="Generic continuing-validity note (fictional)",
+                                  verified=True)
+    # Baseline assessment: must be REVIEW_REQUIRED (A15).
+    authority.evaluate(store, reviewer, profile_version_id=version_id,
+                       stream_category="INDUSTRIAL_COMMISSIONING")
+    return _summary(store)
+
+
+def _summary(store: Store) -> dict:
+    project = store.q1("SELECT * FROM projects WHERE programme='IN-MH-TTC-DEMO'")
+    profile = store.q1("SELECT * FROM authority_profiles WHERE programme='IN-MH-TTC-DEMO'")
+    return {"project_id": project["id"] if project else None,
+            "profile_id": profile["id"] if profile else None,
+            "fictional_fixture": "IN-MH-TTC-DEMO"}

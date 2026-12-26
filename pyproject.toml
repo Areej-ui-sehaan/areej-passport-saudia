@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "batch-passport-india"
+version = "0.1.0"
+description = "India-focused batch passport and pre-discharge review workflow: PR-1 identity & authority slice."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools]
+packages = ["app"]

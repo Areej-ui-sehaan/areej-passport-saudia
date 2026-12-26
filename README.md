@@ -17,8 +17,19 @@ The documents frame an initial Maharashtra pilot and discuss Indian utility, ind
 
 ## Status
 
-Planning drafts for discovery and pilot design. They do not establish that any site may discharge, replace laboratory analysis, or grant regulatory approval. Verify current law, permits, local bylaws, and utility requirements with qualified Indian counsel and the relevant authority before implementation.
+Planning drafts for discovery and pilot design, plus the first engineering slice (PR 1, below). They do not establish that any site may discharge, replace laboratory analysis, or grant regulatory approval. Verify current law, permits, local bylaws, and utility requirements with qualified Indian counsel and the relevant authority before implementation.
+
+## Implementation — PR 1: Identity & authority
+
+[docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
+
+```bash
+python3 -m unittest discover -s tests -v          # 31 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later iterations (cases/revisions, evidence, signing, stops, exports) are sequenced in the delivery plan §12 and are not part of PR 1.
 
 ## Repository contents
 
-This repository contains Markdown planning documents only. No open-source license is granted by this repository at this time.
+Markdown planning documents, the PR 1 Python implementation under `app/` with tests under `tests/`, and PR documentation under `docs/`. No open-source license is granted by this repository at this time.
