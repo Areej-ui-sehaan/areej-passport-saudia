@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 
 from . import auth, cases, custody, policies, projects
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
-from .util import new_id, now_iso, canonical_json, sha256_hex
+from .util import new_id, now_iso, canonical_json, sha256_hex, parse_instant, iso_z
 
 ATTESTATION_TEXT = "I attest to the submission identified below."
 
@@ -92,6 +93,7 @@ def build_manifest(store: Store, revision_id, *, destination="",
         "opening_litres": batch["opening_litres"],
         "opening_state": batch["opening_state"],
         "parties": parties,
+        "declaration_assertion": _declaration_assertion(store, revision_id),
         "scope": dict(prof) if prof else None,
         "assets": assets,
         "quantity": dict(q) if q else None,
@@ -110,6 +112,60 @@ def build_manifest(store: Store, revision_id, *, destination="",
     return manifest
 
 
+def _declaration_assertion(store, revision_id):
+    """The revision's explicit declaration assertion, bound into the
+    manifest (ADR 18) — seal refuses without one (PR-07), so the sealed
+    packet proves WHICH assertion (none/complete, on what basis, by whom)
+    the signer attested to, not just that some assertion existed."""
+    row = store.q1(
+        "SELECT assertion,basis,asserted_by_person,asserted_by_org,"
+        "created_at FROM batch_declaration_assertions WHERE revision_id=?",
+        (revision_id,))
+    if row is None:
+        return None
+    return {"assertion": row["assertion"], "basis": row["basis"],
+            "asserted_by_person": row["asserted_by_person"],
+            "asserted_by_org": row["asserted_by_org"],
+            "asserted_at": row["created_at"]}
+
+
+def _validate_omissions(declared_omissions):
+    """Declared omissions are shaped facts (ADR 18): a list of
+    {item, reason} with both non-empty, normalised to that shape so the
+    sealed packet and the retry-coherence comparison agree byte-wise."""
+    if not declared_omissions:
+        return []
+    if not isinstance(declared_omissions, list):
+        raise ApiError(422, "DECLARED_OMISSIONS_INVALID",
+                       "declared_omissions must be a list of {item, reason}")
+    normalised = []
+    for entry in declared_omissions:
+        if not isinstance(entry, dict):
+            raise ApiError(422, "DECLARED_OMISSIONS_INVALID",
+                           "each declared omission needs item and reason")
+        item = str(entry.get("item") or "").strip()
+        reason = str(entry.get("reason") or "").strip()
+        if not item or not reason:
+            raise ApiError(422, "DECLARED_OMISSIONS_INVALID",
+                           "each declared omission needs item and reason")
+        normalised.append({"item": item, "reason": reason})
+    return normalised
+
+
+def _tracking_time(value, field):
+    """Tracking timestamps are instants, not dates or free text (ADR 18):
+    an explicit UTC offset is required, the value is normalised to UTC
+    Z, and a future timestamp is refused rather than stored as fact."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return now_iso()
+    instant = parse_instant(value, field)
+    if instant > datetime.now(timezone.utc):
+        raise ApiError(422, "TIME_INCONSISTENT",
+                       f"{field} is in the future and cannot be recorded "
+                       "as fact.", missing_field=field)
+    return iso_z(instant)
+
+
 def manifest_digest(manifest: dict) -> str:
     return sha256_hex(canonical_json(manifest))
 
@@ -118,6 +174,34 @@ def build_packet(store: Store, actor: Actor, revision_id, *, destination="",
                  declared_omissions=None, event_class=None) -> dict:
     rev = _revision_or_404(store, revision_id)
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
+    existing = store.q1("SELECT * FROM submissions WHERE revision_id=?",
+                        (revision_id,))
+    if existing is not None:
+        # Sealed revision (ADR 18): the packet IS the stored manifest and
+        # check run sealed at submission time.  Recomputing from live
+        # parties/evidence would present a different digest than the
+        # sealed byte scope while claiming sealed, and would write a
+        # fresh check run for a revision that can no longer change.
+        manifest = json.loads(existing["manifest_json"] or "{}")
+        run = (policies.get_run(store, actor, existing["check_run_id"])
+               if existing["check_run_id"] else None)
+        return {"revision_id": revision_id, "batch_id": batch["id"],
+                "project_id": batch["project_id"],
+                "manifest": manifest,
+                "manifest_digest": existing["manifest_digest"],
+                "policy_version_id": existing["policy_version_id"],
+                "policy_digest": manifest.get("policy_digest"),
+                "check_run": run,
+                "included_files": manifest.get("evidence_inventory") or [],
+                "declared_omissions": json.loads(
+                    existing["declared_omissions_json"] or "[]"),
+                "unresolved_advisory": json.loads(
+                    existing["unresolved_advisory_json"] or "[]"),
+                "attestation": existing["attestation_text"],
+                "destination": existing["destination"],
+                "sealed": True,
+                "submission_id": existing["id"],
+                "sealed_manifest_digest": existing["manifest_digest"]}
     run = policies.run_checks(store, actor, revision_id=revision_id,
                               stage="SUBMISSION", checklist="contractor",
                               event_class=event_class)
@@ -149,14 +233,31 @@ def seal_revision(store: Store, actor: Actor, *, revision_id, destination="",
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "submission_seal",
                       project_id=batch["project_id"])
-    existing = store.q1("SELECT id FROM submissions WHERE revision_id=?",
+    destination = (destination or "").strip()
+    omissions = _validate_omissions(declared_omissions)
+    existing = store.q1("SELECT * FROM submissions WHERE revision_id=?",
                         (revision_id,))
     if existing:
+        # Lost-response retry (ADR 18): identical parameters return the
+        # sealed submission; changed destination/omissions refuse rather
+        # than silently swapping the packet downstream signers bound to.
+        if (existing["destination"] != destination
+                or json.loads(existing["declared_omissions_json"] or "[]")
+                != omissions):
+            raise ApiError(422, "SUBMISSION_ALREADY_SEALED",
+                           "Revision already sealed with different "
+                           "destination/declared omissions; corrections "
+                           "are successor revisions.",
+                           submission_id=existing["id"],
+                           sealed_revision_id=revision_id,
+                           sealed_destination=existing["destination"])
         out = get_submission(store, actor, existing["id"])
         out["duplicate"] = True
         return out
+    if not destination:
+        raise missing_basis("destination")
     packet = build_packet(store, actor, revision_id, destination=destination,
-                          declared_omissions=declared_omissions,
+                          declared_omissions=omissions,
                           event_class=event_class)
     run = packet["check_run"]
     if run["blocked"]:
@@ -179,7 +280,7 @@ def seal_revision(store: Store, actor: Actor, *, revision_id, destination="",
                 (sub_id, revision_id, batch["id"], batch["project_id"],
                  run["policy_version_id"], run["check_run_id"],
                  destination or "",
-                 json.dumps(list(declared_omissions or []), sort_keys=True),
+                 json.dumps(omissions, sort_keys=True),
                  json.dumps(packet["unresolved_advisory"], sort_keys=True),
                  ATTESTATION_TEXT,
                  json.dumps(packet["manifest"], sort_keys=True),
@@ -198,9 +299,22 @@ def seal_revision(store: Store, actor: Actor, *, revision_id, destination="",
                                         "policy_version_id": run["policy_version_id"],
                                         "check_run_id": run["check_run_id"]})
     except sqlite3.IntegrityError:
-        existing = store.q1("SELECT id FROM submissions WHERE revision_id=?",
+        # Concurrent seal of the same revision (ADR 18): the UNIQUE
+        # constraint collapsed the race — return the winner when the
+        # parameters agree, refuse when they do not.
+        existing = store.q1("SELECT * FROM submissions WHERE revision_id=?",
                             (revision_id,))
         if existing:
+            if (existing["destination"] != destination
+                    or json.loads(existing["declared_omissions_json"] or "[]")
+                    != omissions):
+                raise ApiError(422, "SUBMISSION_ALREADY_SEALED",
+                               "Revision already sealed with different "
+                               "destination/declared omissions; corrections "
+                               "are successor revisions.",
+                               submission_id=existing["id"],
+                               sealed_revision_id=revision_id,
+                               sealed_destination=existing["destination"])
             out = get_submission(store, actor, existing["id"])
             out["duplicate"] = True
             return out
@@ -254,6 +368,14 @@ def record_dispatch(store: Store, actor: Actor, submission_id, *, dispatch_ref,
     batch = cases.require_batch_access(store, actor, row["batch_id"])
     auth.check_action(store, actor, "submission_dispatch",
                       project_id=batch["project_id"])
+    dest = (destination or "").strip()
+    if dest and dest != row["destination"]:
+        # Dispatch must go to the destination sealed in the packet
+        # (ADR 18) — silently rewriting it would diverge the tracking
+        # record from the manifest signers bound to.
+        raise validation("Dispatch destination does not match the sealed "
+                         "destination.", code="DISPATCH_DESTINATION_MISMATCH",
+                         sealed_destination=row["destination"])
     if row["dispatch_status"] != "not_dispatched":
         # Lost-response retry of the same dispatch is a no-op.
         if row["dispatch_ref"] == str(dispatch_ref).strip():
@@ -261,14 +383,11 @@ def record_dispatch(store: Store, actor: Actor, submission_id, *, dispatch_ref,
             return out
         raise validation("This submission was already dispatched under another "
                          "reference.", code="ALREADY_DISPATCHED")
-    when = dispatched_at or now_iso()
-    if isinstance(when, str) and "T" in when:
-        from .util import parse_instant, iso_z
-        when = iso_z(parse_instant(when, "dispatched_at"))
+    when = _tracking_time(dispatched_at, "dispatched_at")
     out = _track(store, actor, submission_id, action="SUBMISSION_DISPATCHED",
                  updates={"status": "dispatched", "dispatch_status": "dispatched",
                           "dispatch_ref": str(dispatch_ref).strip(),
-                          "destination": destination or row["destination"],
+                          "destination": row["destination"],
                           "dispatched_at": when,
                           "dispatched_by_person": actor.person_id},
                  auth_action="submission_dispatch",
@@ -281,29 +400,82 @@ def record_reviewer_receipt(store: Store, actor: Actor, submission_id, *,
                             receipt_ref, received_at=None) -> dict:
     if not receipt_ref or not str(receipt_ref).strip():
         raise missing_basis("receipt_ref")
+    ref = str(receipt_ref).strip()
     row = _submission_or_404(store, submission_id)
+    batch = cases.require_batch_access(store, actor, row["batch_id"])
+    auth.check_action(store, actor, "receipt_record",
+                      project_id=batch["project_id"])
     if row["dispatch_status"] != "dispatched":
         raise validation("Reviewer receipt cannot precede dispatch.",
                          code="NOT_DISPATCHED")
-    return _track(store, actor, submission_id, action="REVIEWER_RECEIPT_RECORDED",
-                  updates={"reviewer_receipt_status": "received",
-                           "reviewer_receipt_ref": str(receipt_ref).strip(),
-                           "reviewer_receipt_at": received_at or now_iso()},
-                  payload={"receipt_ref": str(receipt_ref).strip(),
-                           "official_ref": row["official_receipt_ref"]})
+    # Terminal receipt (ADR 18): a same-reference replay is a lost-
+    # response no-op; a different reference would rewrite history.
+    if row["reviewer_receipt_status"] == "received":
+        if row["reviewer_receipt_ref"] == ref:
+            out = get_submission(store, actor, submission_id)
+            out["duplicate"] = True
+            return out
+        raise validation("Reviewer receipt already recorded under another "
+                         "reference.", code="RECEIPT_ALREADY_RECORDED",
+                         recorded_ref=row["reviewer_receipt_ref"])
+    clash = store.q1("SELECT id FROM submissions WHERE "
+                     "reviewer_receipt_ref=? AND id<>?",
+                     (ref, submission_id))
+    if clash:
+        raise validation("Receipt reference already used by another "
+                         "submission.", code="DUPLICATE_RECEIPT_REF",
+                         conflicting_submission_id=clash["id"])
+    when = _tracking_time(received_at, "received_at")
+    out = _track(store, actor, submission_id, action="REVIEWER_RECEIPT_RECORDED",
+                 updates={"reviewer_receipt_status": "received",
+                          "reviewer_receipt_ref": ref,
+                          "reviewer_receipt_at": when,
+                          "reviewer_received_by_person": actor.person_id},
+                 payload={"receipt_ref": ref,
+                          "official_ref": row["official_receipt_ref"]})
+    out["duplicate"] = False
+    return out
 
 
 def record_official_receipt(store: Store, actor: Actor, submission_id, *,
                             official_ref, received_at=None) -> dict:
     if not official_ref or not str(official_ref).strip():
         raise missing_basis("official_ref")
+    ref = str(official_ref).strip()
     row = _submission_or_404(store, submission_id)
-    return _track(store, actor, submission_id, action="OFFICIAL_RECEIPT_RECORDED",
-                  updates={"official_receipt_status": "received",
-                           "official_receipt_ref": str(official_ref).strip(),
-                           "official_receipt_at": received_at or now_iso()},
-                  payload={"official_ref": str(official_ref).strip(),
-                           "reviewer_receipt_ref": row["reviewer_receipt_ref"]})
+    batch = cases.require_batch_access(store, actor, row["batch_id"])
+    auth.check_action(store, actor, "receipt_record",
+                      project_id=batch["project_id"])
+    # Official filing follows dispatch (ADR 18) but stays independent of
+    # reviewer receipt — neither fact implies the other.
+    if row["dispatch_status"] != "dispatched":
+        raise validation("Official receipt cannot precede dispatch.",
+                         code="NOT_DISPATCHED")
+    if row["official_receipt_status"] == "received":
+        if row["official_receipt_ref"] == ref:
+            out = get_submission(store, actor, submission_id)
+            out["duplicate"] = True
+            return out
+        raise validation("Official receipt already recorded under another "
+                         "reference.", code="RECEIPT_ALREADY_RECORDED",
+                         recorded_ref=row["official_receipt_ref"])
+    clash = store.q1("SELECT id FROM submissions WHERE "
+                     "official_receipt_ref=? AND id<>?",
+                     (ref, submission_id))
+    if clash:
+        raise validation("Receipt reference already used by another "
+                         "submission.", code="DUPLICATE_RECEIPT_REF",
+                         conflicting_submission_id=clash["id"])
+    when = _tracking_time(received_at, "received_at")
+    out = _track(store, actor, submission_id, action="OFFICIAL_RECEIPT_RECORDED",
+                 updates={"official_receipt_status": "received",
+                          "official_receipt_ref": ref,
+                          "official_receipt_at": when,
+                          "official_received_by_person": actor.person_id},
+                 payload={"official_ref": ref,
+                          "reviewer_receipt_ref": row["reviewer_receipt_ref"]})
+    out["duplicate"] = False
+    return out
 
 
 # ------------------------------------------------------------------ compare

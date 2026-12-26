@@ -63,6 +63,15 @@
 > basis, exceptions require a basis/live window/real rule, corrupt legacy
 > params block instead of crashing, and empty stage/checklist rule sets
 > fail closed.
+>
+> PR-13 is the PR-13 audit (ADR 18): a sealed revision's packet is the
+> stored manifest/check run (never recomputed from live data), seal
+> retries must carry identical destination/omissions or refuse,
+> destination and shaped omissions are required at seal, the manifest
+> binds the declaration assertion, receipts are terminal and idempotent
+> with recorder identity and registry-unique references, official
+> receipt requires prior dispatch, and tracking times are validated
+> instants.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
