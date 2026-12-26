@@ -66,3 +66,11 @@ structurally rather than by UI care.
 > named next owner, completed reviews are terminal, and the asker can
 > never resolve their own question. See
 > [`19-review-assignment-and-question-integrity.md`](19-review-assignment-and-question-integrity.md).
+
+> **PR-15 audit amendment (ADR 20).** Signing challenges bind sealed
+> packets only (never live drafts), TTLs are server-bounded (1–30 min,
+> no client crashes or born-expired challenges), delegation evidence is
+> always server-derived, challenges cannot be created on superseded
+> revisions, and signature history is insertion-ordered. The
+> preview-then-supersede race still fails completion with 412. See
+> [`20-signing-challenge-binding.md`](20-signing-challenge-binding.md).

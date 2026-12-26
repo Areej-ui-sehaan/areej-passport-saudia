@@ -7,6 +7,8 @@ completion it rechecks MFA, mandate (`check_action`), expiry, single-use and
 freshness: if a successor revision exists or the previewed bytes changed,
 finalization fails with `412 REVISION_SUPERSEDED` and the signer must inspect
 the new version.  Refusal is recorded as a first-class outcome.
+Challenges bind sealed packets only, with server-bounded TTLs and
+server-derived delegation evidence (ADR 20).
 
 Decisions keep intents distinct: a receipt is never an authorisation, an
 external authorisation needs a distinct issuer (the recorder cannot become
@@ -47,6 +49,25 @@ def _require_mfa(actor: Actor):
         raise ApiError(403, "MFA_REQUIRED",
                        "Signing requires reauthentication with strong MFA.",
                        next_actions=["REAUTHENTICATE_WITH_MFA"])
+
+
+def _ttl_minutes(value):
+    """Challenge TTL is server-bounded (ADR 20): a whole number of
+    minutes in 1..30 (digit strings accepted).  Garbage refuses
+    validation instead of crashing int() (500) or minting unbounded /
+    born-expired challenges."""
+    if isinstance(value, bool):
+        raise validation("ttl_minutes must be a whole number of minutes.")
+    try:
+        ttl = int(value)
+    except (TypeError, ValueError):
+        raise validation("ttl_minutes must be a whole number of minutes.")
+    if isinstance(value, float) and value != ttl:
+        raise validation("ttl_minutes must be a whole number of minutes.")
+    if ttl < 1 or ttl > 30:
+        raise validation("ttl_minutes must be between 1 and 30 minutes.",
+                         ttl_minutes=value)
+    return ttl
 
 
 def _challenge_or_404(store: Store, challenge_id) -> dict:
@@ -123,14 +144,37 @@ def signing_preview(store: Store, actor: Actor, revision_id, intent) -> dict:
 def create_challenge(store: Store, actor: Actor, *, revision_id, intent,
                      role_ref="", destination="", declared_omissions=None,
                      delegation_ref="", ttl_minutes=10) -> dict:
+    # destination/declared_omissions/delegation_ref are accepted for
+    # caller compatibility but never trusted (ADR 20): the bound bytes
+    # are the sealed packet and delegation is derived server-side.
     _require_mfa(actor)
     intent = (intent or "").upper()
     if intent not in INTENTS:
         raise validation("intent is not recognised.", allowed=sorted(INTENTS))
+    ttl = _ttl_minutes(ttl_minutes)
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
+    # Sealed-only binding (ADR 20): a challenge binds the sealed packet,
+    # never a live draft manifest that seal would later recompute.
+    sealed = submissions.get_submission_for_revision(store, revision_id)
+    if sealed is None:
+        raise ApiError(422, "REVISION_NOT_SEALED",
+                       "Signing challenges bind the sealed packet; "
+                       "seal this revision before signing.",
+                       revision_id=revision_id)
+    if rev["revision_no"] != batch["current_revision_no"]:
+        latest = store.q1("SELECT id, revision_no FROM batch_revisions "
+                          "WHERE batch_id=? ORDER BY revision_no DESC "
+                          "LIMIT 1", (rev["batch_id"],))
+        raise ApiError(409, "REVISION_SUPERSEDED",
+                       "This revision was replaced; preview the current "
+                       "version before signing.",
+                       next_actions=["OPEN_DIFF", "REVIEW_CURRENT"],
+                       current_revision=latest["revision_no"],
+                       current_revision_id=latest["id"],
+                       revision_id=revision_id)
     auth.check_action(store, actor, "signing_challenge",
                       project_id=batch["project_id"])
     role_ref = (role_ref or "").strip()
@@ -142,18 +186,6 @@ def create_challenge(store: Store, actor: Actor, *, revision_id, intent,
                         sorted(actor.roles)[0] if actor.roles else "")
     preview = signing_preview(store, actor, revision_id, intent)
     context = preview["packet_context"]
-    if destination or declared_omissions:
-        # Caller-supplied packet context only applies pre-seal; a sealed
-        # submission's frozen manifest always wins.
-        if not preview["submission_id"]:
-            context = {"destination": destination or "",
-                       "declared_omissions": list(declared_omissions or []),
-                       "policy_version_id": context["policy_version_id"]}
-            manifest = submissions.build_manifest(
-                store, revision_id, destination=context["destination"],
-                declared_omissions=context["declared_omissions"],
-                policy_version_id=context["policy_version_id"])
-            preview["manifest_digest"] = submissions.manifest_digest(manifest)
     # §18: bind the preview to the covering scope epochs so completion can
     # tell whether a protective hold landed after this preview.
     try:
@@ -162,10 +194,10 @@ def create_challenge(store: Store, actor: Actor, *, revision_id, intent,
             store, holdsvc.candidate_tuples(ctx_epochs))
     except Exception:
         context["scope_epochs"] = {}
-    deleg = delegation_ref or _delegation_ref(store, actor, batch["project_id"], role_ref)
+    deleg = _delegation_ref(store, actor, batch["project_id"], role_ref)
     token = new_token()
     chal_id = new_id("CHAL")
-    expires = now_dt() + timedelta(minutes=int(ttl_minutes))
+    expires = now_dt() + timedelta(minutes=ttl)
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO signing_challenges(id,token_hash,revision_id,"
@@ -209,17 +241,11 @@ def _freshness_check(store: Store, chal: dict) -> tuple[str, dict]:
                        next_actions=["OPEN_DIFF", "REVIEW_CURRENT"],
                        current_revision=latest["revision_no"],
                        current_revision_id=latest["id"])
-    if chal.get("submission_id"):
-        sub = store.q1("SELECT manifest_digest FROM submissions WHERE id=?",
-                       (chal["submission_id"],))
-        digest = sub["manifest_digest"] if sub else chal["manifest_digest"]
-    else:
-        ctx = json.loads(chal.get("packet_context_json") or "{}")
-        manifest = submissions.build_manifest(
-            store, chal["revision_id"], destination=ctx.get("destination", ""),
-            declared_omissions=ctx.get("declared_omissions", []),
-            policy_version_id=ctx.get("policy_version_id"))
-        digest = submissions.manifest_digest(manifest)
+    # Sealed-only challenges (ADR 20): the bound digest must still equal
+    # the sealed submission's digest at completion time.
+    sub = store.q1("SELECT manifest_digest FROM submissions WHERE id=?",
+                   (chal["submission_id"],))
+    digest = sub["manifest_digest"] if sub else chal["manifest_digest"]
     if digest != chal["manifest_digest"]:
         with store.tx() as conn:
             conn.execute("UPDATE signing_challenges SET status='stale' WHERE id=?",
@@ -406,8 +432,11 @@ def list_signatures(store: Store, actor: Actor, revision_id) -> list:
     if not rev:
         raise concealed_not_found()
     cases.require_batch_access(store, actor, rev["batch_id"])
+    # Insertion order (rowid): same-second sign/refuse entries must read
+    # back in the order they happened (ADR 20; cf. ADR 19).
     return [dict(r) for r in store.q(
-        "SELECT * FROM signatures WHERE revision_id=? ORDER BY created_at, id",
+        "SELECT * FROM signatures WHERE revision_id=? "
+        "ORDER BY created_at, rowid",
         (revision_id,))]
 
 

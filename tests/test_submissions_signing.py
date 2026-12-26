@@ -182,18 +182,15 @@ class TestSigning(SubmissionFixture):
         self.assertEqual(ctx.exception.code, "REVISION_SUPERSEDED")
         self.assertEqual(ctx.exception.extra["current_revision"], 2)
 
-        # Pre-seal: editing the same revision after preview also goes stale.
-        chal2 = signing.create_challenge(self.store, self.signatory,
-                                         revision_id=rev2["id"],
-                                         intent="SUBMITTER_ATTESTATION")
-        cases.set_quantity(self.store, self.preparer, revision_id=rev2["id"],
-                           raw="10 kL", state="measured",
-                           measurement_source="Tank gauge (fictional)")
+        # ADR 20 supersedes the pre-seal half of this test: challenges
+        # bind sealed packets only, so an unsealed successor cannot be
+        # challenged at all — same-revision drift is prevented by making
+        # the challenge impossible pre-seal, not detected after the fact.
         with self.assertRaises(ApiError) as ctx2:
-            signing.complete_signing(self.store, self.signatory,
-                                     challenge_id=chal2["challenge_id"],
-                                     challenge_token=chal2["challenge_token"])
-        self.assertEqual(ctx2.exception.code, "REVISION_SUPERSEDED")
+            signing.create_challenge(self.store, self.signatory,
+                                     revision_id=rev2["id"],
+                                     intent="SUBMITTER_ATTESTATION")
+        self.assertEqual(ctx2.exception.code, "REVISION_NOT_SEALED")
 
     def test_expired_and_non_mfa_challenges(self):
         self.seal()
@@ -203,7 +200,13 @@ class TestSigning(SubmissionFixture):
                                      intent="SUBMITTER_ATTESTATION")
         self.assertEqual(ctx.exception.code, "MFA_REQUIRED")
         chal = signing.create_challenge(self.store, self.signatory, revision_id=self.rev,
-                                        intent="SUBMITTER_ATTESTATION", ttl_minutes=-1)
+                                        intent="SUBMITTER_ATTESTATION")
+        # ADR 20: TTLs are server-bounded (1..30), so expiry is induced
+        # via the stored row as the clock would, not a negative TTL.
+        self.store.conn.execute(
+            "UPDATE signing_challenges SET expires_at=? WHERE id=?",
+            ("2000-01-01T00:00:00Z", chal["challenge_id"]))
+        self.store.conn.commit()
         with self.assertRaises(ApiError) as expired:
             signing.complete_signing(self.store, self.signatory,
                                      challenge_id=chal["challenge_id"],
