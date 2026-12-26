@@ -23,6 +23,7 @@ def _rule(code, kind, stage="SUBMISSION", checklist="shared"):
     return {"rule_code": code, "evaluator_kind": kind, "stage": stage,
             "checklist": checklist, "severity": "mandatory",
             "clause_ref": f"Test clause {code} (fictional)",
+            "required_evidence": "Stored declarations (fictional)",
             "reason_text": f"{code} is required.", "resolver": "Preparer",
             "params": {},
             "test_cases": [{"name": "boundary", "expected_outcome": "satisfied"},

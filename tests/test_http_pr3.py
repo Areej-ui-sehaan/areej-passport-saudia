@@ -5,7 +5,9 @@ from tests.test_http_api import HttpFixture
 
 RULE = {"rule_code": "QTY_HTTP", "evaluator_kind": "QUANTITY_PRESENT",
         "stage": "SUBMISSION", "checklist": "contractor", "severity": "mandatory",
-        "clause_ref": "Demo cl. HTTP (fictional)", "reason_text": "qty required",
+        "clause_ref": "Demo cl. HTTP (fictional)",
+        "required_evidence": "batch_quantities row (fictional)",
+        "reason_text": "qty required",
         "resolver": "Preparer",
         "test_cases": [{"name": "measured", "expected_outcome": "satisfied"}]}
 
@@ -16,6 +18,7 @@ class TestPr3Http(HttpFixture):
         reviewer = self.dev_token(ROHAN, UTIL_ORG, mfa=True)
         status, pol = self.call("POST", "/v1/policies", {
             "policy_key": "HTTP-POL-1", "jurisdiction": "IN-MH (fictional)",
+            "instrument_ref": "Demo instrument (fictional)",
             "rules": [RULE]}, token=officer)
         self.assertEqual(status, 201, pol)
         status, _ = self.call("POST", f"/v1/policies/{pol['id']}/submit-approval",

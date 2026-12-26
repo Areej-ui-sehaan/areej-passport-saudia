@@ -74,45 +74,105 @@ def _public_policy(store: Store, row: dict) -> dict:
 
 
 # ------------------------------------------------------------------ lifecycle
-def _validate_rule(rule: dict) -> dict:
-    code = (rule.get("rule_code") or "").strip()
+def _validate_params(kind: str, params: dict, code: str) -> None:
+    """Typed evaluator params, checked at draft creation (ADR 16): a stored
+    policy must never be able to crash evaluation mid-review."""
+    def bad(message):
+        raise validation(message, code="POLICY_PARAMS_INVALID",
+                         field=f"{code}.params")
+    if kind == "QUANTITY_PRESENT" and "min_litres" in params:
+        v = params["min_litres"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0:
+            bad("min_litres must be a non-negative number.")
+    if kind == "EVIDENCE_MANDATORY" and "required_matrix" in params:
+        v = params["required_matrix"]
+        if not isinstance(v, str) or not v.strip():
+            bad("required_matrix must be a non-empty string.")
+    if kind == "MANUAL_ATTESTATION" and "attestation_field" in params:
+        v = params["attestation_field"]
+        if not isinstance(v, str) or not v.strip():
+            bad("attestation_field must be a non-empty string.")
+    for key in ("applies_event_class", "applies_route"):
+        if key in params and (not isinstance(params[key], str)
+                              or not params[key].strip()):
+            bad(f"{key} must be a non-empty string.")
+
+
+def _validate_rule(rule) -> dict:
+    if not isinstance(rule, dict):
+        raise validation("Each rule must be an object.",
+                         code="POLICY_RULE_INVALID")
+
+    def _text(key):
+        v = rule.get(key)
+        return v.strip() if isinstance(v, str) else ""
+
+    code = _text("rule_code").upper()
     if not code:
         raise missing_basis("rules[].rule_code")
-    kind = (rule.get("evaluator_kind") or "").upper()
+    kind = _text("evaluator_kind").upper()
     if kind not in EVALUATOR_KINDS:
         raise validation("evaluator_kind is not recognised.",
                          allowed=sorted(EVALUATOR_KINDS))
-    stage = (rule.get("stage") or "SUBMISSION").upper()
+    stage = _text("stage").upper() or "SUBMISSION"
     if stage not in STAGES:
         raise validation("stage is not recognised.", allowed=sorted(STAGES))
-    checklist = (rule.get("checklist") or "shared").lower()
+    checklist = _text("checklist").lower() or "shared"
     if checklist not in CHECKLISTS:
         raise validation("checklist is not recognised.",
                          allowed=sorted(CHECKLISTS))
-    severity = (rule.get("severity") or "mandatory").lower()
+    severity = _text("severity").lower() or "mandatory"
     if severity not in SEVERITIES:
         raise validation("severity is not recognised.",
                          allowed=sorted(SEVERITIES))
-    if not (rule.get("reason_text") or "").strip():
+    # PRD §06 versioning fields (ADR 16): a version that cannot say which
+    # clause it implements, what evidence proves it, or who resolves it is
+    # not auditable, so it cannot be drafted.
+    clause_ref = _text("clause_ref")
+    if not clause_ref:
+        raise missing_basis(f"rules[{code}].clause_ref")
+    required_evidence = _text("required_evidence")
+    if not required_evidence:
+        raise missing_basis(f"rules[{code}].required_evidence")
+    resolver = _text("resolver")
+    if not resolver:
+        raise missing_basis(f"rules[{code}].resolver")
+    reason_text = _text("reason_text")
+    if not reason_text:
         raise missing_basis(f"rules[{code}].reason_text")
     test_cases = rule.get("test_cases") or []
+    if not isinstance(test_cases, list):
+        raise validation("test_cases must be a list.",
+                         code="POLICY_RULE_INVALID")
     if not test_cases:
         raise missing_basis(f"rules[{code}].test_cases")
     for tc in test_cases:
+        if not isinstance(tc, dict):
+            raise validation("Each test case must be an object.",
+                             code="POLICY_RULE_INVALID")
         if not tc.get("name") or tc.get("expected_outcome") not in OUTCOMES:
             raise validation("Each test case needs name and a recognised "
                              "expected_outcome.", field=f"{code}.test_cases")
     params = rule.get("params") or {}
+    if not isinstance(params, dict):
+        raise validation("params must be an object.",
+                         code="POLICY_RULE_INVALID")
+    try:
+        json.dumps(params)
+    except (TypeError, ValueError):
+        raise validation("params must be JSON-serialisable.",
+                         code="POLICY_PARAMS_INVALID")
+    _validate_params(kind, params, code)
     if params.get("applies_event_class") or params.get("applies_route"):
-        if not (rule.get("applicability_basis") or params.get("applicability_basis")):
+        if not (_text("applicability_basis") or params.get("applicability_basis")):
             raise missing_basis(f"rules[{code}].applicability_basis (required "
                                 "for a conditionally inapplicable rule)")
-    return {"rule_code": code, "clause_ref": rule.get("clause_ref") or "",
+    return {"rule_code": code, "clause_ref": clause_ref,
             "stage": stage, "checklist": checklist, "severity": severity,
             "evaluator_kind": kind,
-            "required_evidence": rule.get("required_evidence") or "",
-            "reason_text": rule["reason_text"],
-            "resolver": rule.get("resolver") or "",
+            "required_evidence": required_evidence,
+            "reason_text": reason_text,
+            "resolver": resolver,
             "params": params, "test_cases": test_cases}
 
 
@@ -123,6 +183,12 @@ def create_policy_version(store: Store, actor: Actor, *, policy_key,
                           delegation_ref="", change_reason="", rules) -> dict:
     if not policy_key or not str(policy_key).strip():
         raise missing_basis("policy_key")
+    if not jurisdiction or not str(jurisdiction).strip():
+        raise missing_basis("jurisdiction")
+    if not instrument_ref or not str(instrument_ref).strip():
+        raise missing_basis("instrument_ref")
+    if rules is not None and not isinstance(rules, list):
+        raise validation("rules must be a list.", code="POLICY_RULE_INVALID")
     owner_org_id = owner_org_id or actor.acting_org_id
     auth.check_action(store, actor, "policy_administer",
                       organisation_id=owner_org_id)
@@ -150,7 +216,8 @@ def create_policy_version(store: Store, actor: Actor, *, policy_key,
             "change_reason,created_by_person,created_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (policy_id, str(policy_key).strip(), version_no, owner_org_id,
-             actor.person_id, jurisdiction or "", instrument_ref or "",
+             actor.person_id, str(jurisdiction).strip(),
+             str(instrument_ref).strip(),
              event_class or "", units_basis or "", time_basis or "Asia/Kolkata",
              e_from, e_to, "draft", delegation_ref or "", change_reason or "",
              actor.person_id, now_iso()))
@@ -205,11 +272,28 @@ def approve_policy(store: Store, actor: Actor, policy_id) -> dict:
                        "The policy creator cannot approve their own policy; "
                        "a second authorised reviewer must approve activation.",
                        next_actions=["ASK_INDEPENDENT_APPROVER"])
+    # ADR 16: approval is the activation gate, so it requires MFA even for
+    # roles outside auth.SENSITIVE_ROLES (whose _require_mfa does not fire).
+    if not actor.mfa_verified:
+        raise ApiError(403, "MFA_REQUIRED",
+                       "Policy approval requires multifactor authentication.",
+                       next_actions=["REAUTHENTICATE_WITH_MFA"])
+    new_from = _bound(pol["effective_from"])
+    already_effective = new_from is None or new_from <= now_dt()
     with store.tx() as conn:
-        conn.execute(
-            "UPDATE policy_versions SET status='superseded', effective_to=COALESCE("
-            "effective_to,?) WHERE policy_key=? AND status='active'",
-            (pol["effective_from"] or now_iso(), pol["policy_key"]))
+        if already_effective:
+            conn.execute(
+                "UPDATE policy_versions SET status='superseded', effective_to=COALESCE("
+                "effective_to,?) WHERE policy_key=? AND status='active'",
+                (pol["effective_from"] or now_iso(), pol["policy_key"]))
+        elif pol["effective_from"]:
+            # Future-dated activation (ADR 16): the incumbent stays active,
+            # bounded to the new start, so the key is never policy-less;
+            # active_policy resolves by effective bounds at any instant.
+            conn.execute(
+                "UPDATE policy_versions SET effective_to=COALESCE("
+                "effective_to,?) WHERE policy_key=? AND status='active' AND id<>?",
+                (pol["effective_from"], pol["policy_key"], policy_id))
         conn.execute(
             "UPDATE policy_versions SET status='active', approved_by_person=?, "
             "approved_at=? WHERE id=?",
@@ -561,12 +645,15 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
         conn.execute(
             "INSERT INTO check_runs(id,revision_id,policy_version_id,policy_key,"
             "stage,checklist,event_class,route,input_digest,evaluator_version,"
-            "status,results_json,blockers_json,run_by_person,run_by_org,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "status,results_json,blockers_json,input_snapshot_json,run_by_person,"
+            "run_by_org,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run_id, revision_id, pol_id, pol["policy_key"] if pol else (policy_key or ""),
              stage, checklist, ev_class, route_val, input_digest, EVALUATOR_VERSION,
              status, json.dumps(results, sort_keys=True),
              json.dumps(blockers, sort_keys=True),
+             # ADR 16: retain the exact inputs evaluated, not just their digest.
+             json.dumps(snapshot, sort_keys=True),
              actor.person_id, actor.acting_org_id, now_iso()))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
@@ -577,7 +664,7 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
                                     "policy_version_id": pol_id,
                                     "input_digest": input_digest})
     current = active_policy(store, policy_key=pol["policy_key"] if pol else policy_key,
-                            event_class=ev_class) if pol else None
+                            event_class=ev_class, as_of=as_of) if pol else None
     return {"check_run_id": run_id, "revision_id": revision_id,
             "policy_version_id": pol_id,
             "policy_key": pol["policy_key"] if pol else (policy_key or ""),
@@ -593,6 +680,7 @@ def run_checks(store: Store, actor: Actor, *, revision_id, stage="SUBMISSION",
 def _public_run(row: dict) -> dict:
     out = dict(row)
     out["results"] = json.loads(out.pop("results_json") or "[]")
+    out["inputs"] = json.loads(out.pop("input_snapshot_json", "{}") or "{}")
     out["blockers"] = json.loads(out.pop("blockers_json") or "[]")
     out["unresolved_advisory"] = [r for r in out["results"]
                                   if r.get("severity") == "advisory"
@@ -606,7 +694,9 @@ def get_run(store: Store, actor: Actor, run_id) -> dict:
         raise concealed_not_found()
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (row["revision_id"],))
     cases.require_batch_access(store, actor, rev["batch_id"])
-    return _public_run(dict(row))
+    out = _public_run(dict(row))
+    out["policy_current"] = run_is_current(store, out)
+    return out
 
 
 def list_runs(store: Store, actor: Actor, revision_id, *, stage=None) -> list:
@@ -619,7 +709,12 @@ def list_runs(store: Store, actor: Actor, revision_id, *, stage=None) -> list:
     if stage:
         sql += " AND stage=?"; params.append(stage.upper())
     sql += " ORDER BY created_at DESC, id DESC"
-    return [_public_run(dict(r)) for r in store.q(sql, params)]
+    runs = []
+    for r in store.q(sql, params):
+        out = _public_run(dict(r))
+        out["policy_current"] = run_is_current(store, out)
+        runs.append(out)
+    return runs
 
 
 def run_is_current(store: Store, run: dict) -> bool:
@@ -627,6 +722,14 @@ def run_is_current(store: Store, run: dict) -> bool:
     once its policy version is superseded."""
     if not run.get("policy_version_id"):
         return False
-    row = store.q1("SELECT status FROM policy_versions WHERE id=?",
-                   (run["policy_version_id"],))
-    return bool(row and row["status"] == "active")
+    row = store.q1("SELECT status, effective_from, effective_to FROM "
+                   "policy_versions WHERE id=?", (run["policy_version_id"],))
+    if not row or row["status"] != "active":
+        return False
+    # ADR 16: "active" is necessary but not sufficient — a future-dated
+    # version is not yet current, and a bounded incumbent stops being
+    # current when its successor's interval begins.
+    now = now_dt()
+    lo = _bound(row["effective_from"])
+    hi = _bound(row["effective_to"], is_end=True)
+    return (lo is None or lo <= now) and (hi is None or hi >= now)

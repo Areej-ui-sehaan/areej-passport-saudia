@@ -42,3 +42,13 @@ exceptions.
 `authority` projections, so a policy run can never disagree with the packet it
 gates. New evaluator kinds are added as code + tests; rule *content* (clauses,
 evidence, severity) changes without a release, but stays independently approved.
+
+> **PR-11 audit amendment (ADR 16).** The PR-11 slice is hardened: the
+> versioning fields are required at draft creation (jurisdiction,
+> instrument, per-rule clause/required-evidence/resolver), rule shapes and
+> evaluator params are type-validated (no 500s at evaluation), rule codes
+> are normalised, future-effective activations no longer strand a policy
+> key without an active version, check runs retain their full input
+> snapshot (not just its digest) and expose `policy_current`, currentness
+> respects effective bounds, and approval explicitly requires MFA. See
+> [`16-policy-versioning-integrity.md`](16-policy-versioning-integrity.md).
