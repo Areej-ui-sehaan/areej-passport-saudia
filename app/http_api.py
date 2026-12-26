@@ -15,7 +15,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import auth, authority, cases, custody, evidence, projects, transport
+from . import (auth, authority, cases, custody, evidence,
+               native_evidence, policies, projects, reviews, signing,
+               submissions, transport)
 from .db import Store
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
@@ -187,10 +189,58 @@ class Router:
             self.record_waste_document)
         r("GET", "/v1/batches/{batch_id}/reconciliation",
             lambda a, p, q, b: (200, transport.reconcile_batch(self.store, a, p["batch_id"])))
+        # PR-3 (Iteration 5): policy/checks (PR-11/12)
+        r("POST", "/v1/policies", self.create_policy)
+        r("GET", "/v1/policies", self.list_policies)
+        r("GET", "/v1/policies/{policy_id}",
+            lambda a, p, q, b: (200, policies.get_policy(self.store, a, p["policy_id"])))
+        r("POST", "/v1/policies/{policy_id}/submit-approval", self.submit_policy)
+        r("POST", "/v1/policies/{policy_id}/approve", self.approve_policy)
+        r("POST", "/v1/revisions/{revision_id}/checks", self.run_checks)
+        r("GET", "/v1/revisions/{revision_id}/checks", self.list_checks)
+        r("POST", "/v1/revisions/{revision_id}/check-exceptions", self.record_exception)
+        # PR-13 submission packet/seal/tracking
+        r("POST", "/v1/revisions/{revision_id}/packet", self.build_packet)
+        r("POST", "/v1/revisions/{revision_id}/seal", self.seal_revision)
+        r("GET", "/v1/submissions/{submission_id}",
+            lambda a, p, q, b: (200, submissions.get_submission(self.store, a, p["submission_id"])))
+        r("POST", "/v1/submissions/{submission_id}/dispatch", self.record_dispatch)
+        r("POST", "/v1/submissions/{submission_id}/reviewer-receipt", self.record_reviewer_receipt)
+        r("POST", "/v1/submissions/{submission_id}/official-receipt", self.record_official_receipt)
+        r("GET", "/v1/revisions/{revision_id}/compare/{other_revision_id}",
+            lambda a, p, q, b: (200, submissions.compare_revisions(self.store, a, p["revision_id"], p["other_revision_id"])))
+        # PR-14 review questions
+        r("POST", "/v1/revisions/{revision_id}/reviews", self.assign_review)
+        r("GET", "/v1/reviews/{review_id}",
+            lambda a, p, q, b: (200, reviews.get_review(self.store, a, p["review_id"])))
+        r("POST", "/v1/reviews/{review_id}/questions", self.add_question)
+        r("POST", "/v1/review-questions/{question_id}/resolve", self.resolve_question)
+        r("GET", "/v1/revisions/{revision_id}/questions",
+            lambda a, p, q, b: (200, {"items": reviews.list_questions_for_revision(self.store, a, p["revision_id"])}))
+        # PR-15 signing challenges
+        r("POST", "/v1/signing/preview", self.signing_preview)
+        r("POST", "/v1/signing/challenges", self.create_challenge)
+        r("POST", "/v1/signing/complete", self.complete_signing)
+        r("POST", "/v1/signing/challenges/{challenge_id}/refuse", self.refuse_signing)
+        r("GET", "/v1/revisions/{revision_id}/signatures",
+            lambda a, p, q, b: (200, {"items": signing.list_signatures(self.store, a, p["revision_id"])}))
+        # PR-16 decisions
+        r("POST", "/v1/decisions", self.record_decision)
+        r("GET", "/v1/decisions/{decision_id}",
+            lambda a, p, q, b: (200, signing.get_decision(self.store, a, p["decision_id"])))
+        r("GET", "/v1/revisions/{revision_id}/decisions",
+            lambda a, p, q, b: (200, {"items": signing.list_decisions(self.store, a, p["revision_id"])}))
+        r("POST", "/v1/decisions/{decision_id}/verify", self.verify_decision)
+        # PR-38 native signed evidence + section 63 support inventory
+        r("POST", "/v1/signed-artefacts", self.register_artefact)
+        r("GET", "/v1/signed-artefacts/{artefact_id}",
+            lambda a, p, q, b: (200, native_evidence.get_signed_artefact(self.store, a, p["artefact_id"])))
+        r("POST", "/v1/signed-artefacts/{artefact_id}/verify", self.verify_artefact)
+        r("GET", "/v1/section63-inventory", self.section63_inventory)
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-2",
+        return 200, {"status": "ok", "release": "pr-3",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -394,6 +444,193 @@ class Router:
                 items.append({"type": "authority_profile", "id": profile["id"],
                               "name": profile["programme"], "facility_id": profile["facility_id"]})
         return 200, {"items": items, "visible_count": len(items)}
+
+    # --------------------------------------------------- PR-3 policy/checks (PR-11/12) --
+    def create_policy(self, actor, params, query, body):
+        return 201, policies.create_policy_version(
+            self.store, actor, policy_key=body.get("policy_key"),
+            owner_org_id=body.get("owner_org_id"),
+            jurisdiction=body.get("jurisdiction") or "",
+            instrument_ref=body.get("instrument_ref") or "",
+            event_class=body.get("event_class") or "",
+            units_basis=body.get("units_basis") or "",
+            time_basis=body.get("time_basis") or "Asia/Kolkata",
+            effective_from=body.get("effective_from"),
+            effective_to=body.get("effective_to"),
+            delegation_ref=body.get("delegation_ref") or "",
+            change_reason=body.get("change_reason") or "",
+            rules=body.get("rules") or [])
+
+    def list_policies(self, actor, params, query, body):
+        items = policies.list_policies(
+            self.store, actor, policy_key=query.get("policy_key") or None,
+            status=query.get("status") or None)
+        return 200, {"items": items, "visible_count": len(items)}
+
+    def submit_policy(self, actor, params, query, body):
+        return 200, policies.submit_for_approval(self.store, actor, params["policy_id"])
+
+    def approve_policy(self, actor, params, query, body):
+        return 200, policies.approve_policy(self.store, actor, params["policy_id"])
+
+    def run_checks(self, actor, params, query, body):
+        return 201, policies.run_checks(
+            self.store, actor, revision_id=params["revision_id"],
+            stage=body.get("stage") or "SUBMISSION",
+            checklist=body.get("checklist") or "contractor",
+            event_class=body.get("event_class"),
+            route=body.get("route"),
+            policy_key=body.get("policy_key"),
+            reviewer_can_access_restricted=bool(
+                body.get("reviewer_can_access_restricted", False)))
+
+    def list_checks(self, actor, params, query, body):
+        items = policies.list_runs(self.store, actor, params["revision_id"],
+                                   stage=query.get("stage") or None)
+        return 200, {"items": items, "visible_count": len(items)}
+
+    def record_exception(self, actor, params, query, body):
+        return 201, policies.record_exception(
+            self.store, actor, revision_id=params["revision_id"],
+            rule_code=body.get("rule_code"),
+            reason=body.get("reason") or "",
+            basis_ref=body.get("basis_ref") or "",
+            expires_at=body.get("expires_at"))
+
+    # --------------------------------------------------- PR-13 submission --
+    def build_packet(self, actor, params, query, body):
+        return 200, submissions.build_packet(
+            self.store, actor, params["revision_id"],
+            destination=body.get("destination") or "",
+            declared_omissions=body.get("declared_omissions") or [],
+            event_class=body.get("event_class"))
+
+    def seal_revision(self, actor, params, query, body):
+        out = submissions.seal_revision(
+            self.store, actor, revision_id=params["revision_id"],
+            destination=body.get("destination") or "",
+            declared_omissions=body.get("declared_omissions") or [],
+            event_class=body.get("event_class"))
+        return (200 if out.get("duplicate") else 201), out
+
+    def record_dispatch(self, actor, params, query, body):
+        out = submissions.record_dispatch(
+            self.store, actor, params["submission_id"],
+            dispatch_ref=body.get("dispatch_ref"),
+            destination=body.get("destination") or "",
+            dispatched_at=body.get("dispatched_at"))
+        return (200 if out.get("duplicate") else 201), out
+
+    def record_reviewer_receipt(self, actor, params, query, body):
+        return 200, submissions.record_reviewer_receipt(
+            self.store, actor, params["submission_id"],
+            receipt_ref=body.get("receipt_ref"),
+            received_at=body.get("received_at"))
+
+    def record_official_receipt(self, actor, params, query, body):
+        return 200, submissions.record_official_receipt(
+            self.store, actor, params["submission_id"],
+            official_ref=body.get("official_ref"),
+            received_at=body.get("received_at"))
+
+    # --------------------------------------------------- PR-14 reviews --
+    def assign_review(self, actor, params, query, body):
+        return 201, reviews.assign_review(
+            self.store, actor, revision_id=params["revision_id"],
+            assignee_person_id=body.get("assignee_person_id"),
+            assignee_org_id=body.get("assignee_org_id"),
+            due_at=body.get("due_at"))
+
+    def add_question(self, actor, params, query, body):
+        return 201, reviews.add_question(
+            self.store, actor, review_id=params["review_id"],
+            category=body.get("category") or "",
+            message=body.get("message") or "",
+            field_ref=body.get("field_ref") or "",
+            clause_ref=body.get("clause_ref") or "",
+            next_owner_person_id=body.get("next_owner_person_id"),
+            next_owner_org_id=body.get("next_owner_org_id"))
+
+    def resolve_question(self, actor, params, query, body):
+        return 200, reviews.resolve_question(
+            self.store, actor, question_id=params["question_id"],
+            resolution_text=body.get("resolution_text") or "",
+            resolution_evidence_ref=body.get("resolution_evidence_ref") or "")
+
+    # --------------------------------------------------- PR-15 signing --
+    def signing_preview(self, actor, params, query, body):
+        return 200, signing.signing_preview(
+            self.store, actor, body.get("revision_id"),
+            body.get("intent") or "SUBMITTER_ATTESTATION")
+
+    def create_challenge(self, actor, params, query, body):
+        return 201, signing.create_challenge(
+            self.store, actor, revision_id=body.get("revision_id"),
+            intent=body.get("intent") or "",
+            role_ref=body.get("role_ref") or "",
+            destination=body.get("destination") or "",
+            declared_omissions=body.get("declared_omissions") or [],
+            delegation_ref=body.get("delegation_ref") or "",
+            ttl_minutes=body.get("ttl_minutes") or 10)
+
+    def complete_signing(self, actor, params, query, body):
+        return 201, signing.complete_signing(
+            self.store, actor, challenge_id=body.get("challenge_id"),
+            challenge_token=body.get("challenge_token"),
+            provider_name=body.get("provider_name") or "",
+            provider_proof_ref=body.get("provider_proof_ref") or "")
+
+    def refuse_signing(self, actor, params, query, body):
+        return 201, signing.refuse_signing(
+            self.store, actor, challenge_id=params["challenge_id"],
+            reason=body.get("reason") or "",
+            challenge_token=body.get("challenge_token"))
+
+    # --------------------------------------------------- PR-16 decisions --
+    def record_decision(self, actor, params, query, body):
+        return 201, signing.record_decision(
+            self.store, actor, revision_id=body.get("revision_id"),
+            submission_id=body.get("submission_id"),
+            intent=body.get("intent") or "",
+            issuer_org_id=body.get("issuer_org_id"),
+            issuer_person_id=body.get("issuer_person_id"),
+            issuer_ref=body.get("issuer_ref") or "",
+            external_ref=body.get("external_ref") or "",
+            point_ref=body.get("point_ref") or "",
+            quantity_basis=body.get("quantity_basis") or "",
+            effective_from=body.get("effective_from"),
+            effective_to=body.get("effective_to"),
+            conditions=body.get("conditions") or [],
+            note=body.get("note") or "")
+
+    def verify_decision(self, actor, params, query, body):
+        return 200, signing.verify_decision(self.store, actor, params["decision_id"])
+
+    # --------------------------------------------------- PR-38 native evidence --
+    def register_artefact(self, actor, params, query, body):
+        return 201, native_evidence.register_signed_artefact(
+            self.store, actor, artefact_kind=body.get("artefact_kind") or "",
+            issuer_org_id=body.get("issuer_org_id"),
+            issuer_ref=body.get("issuer_ref") or "",
+            raw_digest=body.get("raw_digest"),
+            raw_content=body.get("raw_content"),
+            media_type=body.get("media_type") or "",
+            provider_ref=body.get("provider_ref") or "",
+            certificate_chain_digest=body.get("certificate_chain_digest") or "",
+            device_facts=body.get("device_facts") or "unknown",
+            evidence_file_id=body.get("evidence_file_id"),
+            signature_id=body.get("signature_id"),
+            batch_revision_id=body.get("batch_revision_id"),
+            note=body.get("note") or "")
+
+    def verify_artefact(self, actor, params, query, body):
+        return 200, native_evidence.verify_signed_artefact(
+            self.store, actor, params["artefact_id"])
+
+    def section63_inventory(self, actor, params, query, body):
+        return 200, native_evidence.section63_inventory(
+            self.store, actor,
+            batch_revision_id=query.get("batch_revision_id") or None)
 
     def audit_verify(self, actor, params, query, body):
         rows = self.store.q("SELECT COUNT(*) AS n FROM audit_events WHERE organisation_id=?",
@@ -669,5 +906,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-2 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-3 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

@@ -1,0 +1,50 @@
+# ADR 06 — Submission packet, sealing, signing challenges, decisions (PR-13→PR-16)
+
+**Context.** PR-13: show the final packet (files, declared omissions,
+unresolved advisories, exact attestation, destination), seal one revision,
+record dispatch, and track official receipt separately from reviewer receipt
+and delivery. PR-14: assigned review with item-level questions distinguishing
+missing evidence from substantive objections. PR-15: reauthentication,
+presented scope, single-use challenge bound to exact bytes, delegation
+evidence, explicit refusal; a second-tab edit after preview must fail stale.
+PR-16: receipt / request-changes / refusal / treatment-retest / diversion /
+external-authorisation are distinct intents; a receipt is never an
+authorisation, and unmet conditions block reliance even when signed.
+
+**Alternatives considered.**
+1. *Sign-then-seal with server-side mutable manifest.* Rejected: byte-exact
+   binding is the point (PRD §15). The manifest is canonical JSON (RFC 8785
+   subset already used for audit digests), sorted by artefact id, quantities
+   as decimal strings.
+2. *Typed-name “signature”.* Rejected explicitly by §15 (“Never downgrade a
+   required signature to a typed name”). Pilot proof is a provider-proof
+   reference + digest returned against a one-use challenge; production binds
+   a managed JWS/DSC/eSign provider behind the same challenge contract.
+3. *One generic decision status field.* Rejected: receipt-as-authorisation is
+   the central conflation bug (A19 family); intent is a typed enum carried
+   end-to-end.
+
+**Decision.**
+- **Packet/seal (PR-13):** `build_packet` is read-only; `seal_revision`
+  recomputes checks (`SUBMISSION` stage must pass under the currently active
+  policy), freezes `manifest_digest` + `sealed_at`, and is idempotent — a
+  retry after a lost response returns the same submission, never a second
+  sealed row. Sealed revisions reject mutation in `cases`/`custody`/
+  `evidence`; corrections are successor revisions (comparable via diff).
+- **Tracking:** dispatch, reviewer receipt and official filing are separate
+  rows/statuses on the submission; none implies another.
+- **Signing (PR-15):** challenge binds actor (from session, never
+  client-supplied), intent, role_ref, manifest digest and a short expiry;
+  completion rechecks MFA, mandate (`check_action`), single-use, expiry and
+  *freshness* — superseded revision or changed manifest ⇒ `412
+  REVISION_SUPERSEDED` with `current_revision`. Refusal is a first-class
+  signed outcome, retained beside signatures.
+- **Decisions (PR-16):** intent enum + issuer/recorder separation + typed
+  conditions; `EXTERNAL_AUTHORISATION` needs an external reference, a distinct
+  issuer, independent verification, and all conditions met before
+  `reliance_status` can be anything but blocked.
+
+**Consequences.** The sealed manifest becomes the single byte-scope every
+later artefact (signature, receipt, decision, export in Iteration 7) references,
+so stale-tab, lost-response and receipt/authorisation conflations are answered
+structurally rather than by UI care.

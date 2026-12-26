@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import auth, authority, cases, projects, transport
+from . import auth, authority, cases, native_evidence, policies, projects, transport
 from .db import Store
 from .util import new_id, now_dt, now_iso
 
@@ -102,9 +102,20 @@ def seed_demo(store: Store) -> dict:
     start = (now_dt() - timedelta(days=1)).isoformat().replace("+00:00", "Z")
     end = (now_dt() + timedelta(days=365)).isoformat().replace("+00:00", "Z")
     for person_id, role, actions in [
-        (ROHAN, "utility_reviewer", ["search", "assessment_run", "instrument_record"]),
-        (MEERA, "utility_decision_officer", ["search", "finding_record", "assessment_run", "instrument_record"]),
-        (KABIR, "records_officer", ["search", "export_metadata"]),
+        (ROHAN, "utility_reviewer",
+         ["search", "assessment_run", "instrument_record", "checks_run",
+          "review_assign", "review_question", "decision_record", "receipt_record",
+          "signing_challenge", "signing_complete", "signing_refuse", "policy_approve"]),
+        (MEERA, "utility_decision_officer",
+         ["search", "finding_record", "assessment_run", "instrument_record",
+          "checks_run", "exception_record", "review_assign", "review_question",
+          "decision_record", "decision_verify", "receipt_record",
+          "signing_challenge", "signing_complete", "signing_refuse",
+          "policy_approve", "native_evidence_record", "native_evidence_verify"]),
+        (KABIR, "records_officer",
+         ["search", "export_metadata", "evidence_verify", "checks_run",
+          "decision_verify", "policy_approve", "native_evidence_record",
+          "native_evidence_verify"]),
     ]:
         auth.issue_grant(store, util_admin, organisation_id=UTIL_ORG, person_id=person_id,
                          role=role, actions=actions, starts_at=start, expires_at=end,
@@ -188,6 +199,54 @@ def seed_demo(store: Store) -> dict:
                              receipt_ref="RCPT-D7 (fictional)",
                              accepted_litres_raw="6.8 kL",
                              returned_litres_raw="0.2 kL")
+
+    # PR-3 fictional policy (Iteration 5): utility policy owner Meera creates;
+    # independent approval by Rohan.  SUBMISSION rules gate sealing; COVERAGE
+    # rules (seeded A15 route assessment) stay blocked until O-2 scope exists.
+    def _rule(code, kind, stage, checklist, severity, clause, reason, resolver,
+              params=None):
+        return {"rule_code": code, "evaluator_kind": kind, "stage": stage,
+                "checklist": checklist, "severity": severity,
+                "clause_ref": clause, "reason_text": reason, "resolver": resolver,
+                "params": params or {},
+                "test_cases": [{"name": f"{code} boundary fixture (fictional)",
+                                "expected_outcome": "satisfied"},
+                               {"name": f"{code} unknown-input fixture (fictional)",
+                                "expected_outcome": "unknown"}]}
+    policy = policies.create_policy_version(
+        store, officer, policy_key="IN-MH-TTC-DEMO:COMMISSIONING",
+        jurisdiction="IN-MH (fictional)", instrument_ref="Demo policy instrument (fictional)",
+        event_class="COMMISSIONING_DISCHARGE", units_basis="litres (canonical)",
+        delegation_ref=DELEGATION, change_reason="Initial fictional policy",
+        rules=[
+            _rule("QTY_PRESENT", "QUANTITY_PRESENT", "SUBMISSION", "contractor",
+                  "mandatory", "Demo cl. 1 (fictional)", "Recorded quantity required.", "Preparer"),
+            _rule("PARTIES_READY", "PARTIES_READY", "SUBMISSION", "shared",
+                  "mandatory", "Demo cl. 2 (fictional)", "Required parties with delegation.", "Project administrator"),
+            _rule("DECLARATIONS_COMPLETE", "DECLARATIONS_COMPLETE", "SUBMISSION", "shared",
+                  "mandatory", "Demo cl. 3 (fictional)", "No unknown/restricted declaration may pass silently.", "Preparer"),
+            _rule("CUSTODY_COMPLETE", "CUSTODY_COMPLETE", "SUBMISSION", "contractor",
+                  "mandatory", "Demo cl. 4 (fictional)", "Custody must be acknowledged.", "Preparer"),
+            _rule("QTY_SOURCE_ADVISORY", "MANUAL_ATTESTATION", "SUBMISSION", "contractor",
+                  "advisory", "Demo cl. 9 (fictional)", "Record the measurement source.", "Preparer",
+                  {"attestation_field": "measurement_source"}),
+            _rule("ROUTE_RECORDED", "ROUTE_ASSESSMENT", "COVERAGE", "utility",
+                  "mandatory", "Demo cl. 5 (fictional)", "Route obligations must be recorded.", "Utility reviewer"),
+            _rule("LAB_EVIDENCE", "EVIDENCE_MANDATORY", "COVERAGE", "utility",
+                  "mandatory", "Demo cl. 6 (fictional)", "In-scope lab evidence required.", "Utility reviewer",
+                  {"required_matrix": "WASTEWATER"}),
+        ])
+    policies.submit_for_approval(store, officer, policy["id"])
+    policies.approve_policy(store, reviewer, policy["id"])
+
+    # PR-38 fictional external order import: Asha (contractor) records an
+    # issuer-org document; she is recorder, never issuer.  Verification pending.
+    native_evidence.register_signed_artefact(
+        store, preparer, artefact_kind="REGULATOR_ISSUED_DOCUMENT",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Order O-1 (fictional)",
+        raw_content=b"fictional external order bytes (demo)",
+        media_type="application/pdf", batch_revision_id=batch["revisions"][0]["id"],
+        note="Imported via contractor account; verification pending (fictional)")
     return _summary(store)
 
 
@@ -195,7 +254,9 @@ def _summary(store: Store) -> dict:
     project = store.q1("SELECT * FROM projects WHERE programme='IN-MH-TTC-DEMO'")
     profile = store.q1("SELECT * FROM authority_profiles WHERE programme='IN-MH-TTC-DEMO'")
     batch = store.q1("SELECT id FROM batches ORDER BY created_at, id LIMIT 1")
-    return {"project_id": project["id"] if project else None,
+    pol = store.q1("SELECT id FROM policy_versions WHERE status='active' ORDER BY created_at DESC LIMIT 1")
+    return {"policy_id": pol["id"] if pol else None,
+            "project_id": project["id"] if project else None,
             "profile_id": profile["id"] if profile else None,
             "demo_batch_id": batch["id"] if batch else None,
             "fictional_fixture": "IN-MH-TTC-DEMO"}
