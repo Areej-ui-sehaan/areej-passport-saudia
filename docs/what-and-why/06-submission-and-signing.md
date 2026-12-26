@@ -58,3 +58,11 @@ structurally rather than by UI care.
 > official receipt requires prior dispatch, and tracking timestamps are
 > validated instants. See
 > [`18-sealed-packet-fidelity-and-tracking-integrity.md`](18-sealed-packet-fidelity-and-tracking-integrity.md).
+
+> **PR-14 audit amendment (ADR 19).** The PR-14 review slice is hardened:
+> assignees resolve to real, preparer-independent people, one active
+> review per revision (idempotent retry), only the assignee raises
+> questions, every question carries its single field, source clause and
+> named next owner, completed reviews are terminal, and the asker can
+> never resolve their own question. See
+> [`19-review-assignment-and-question-integrity.md`](19-review-assignment-and-question-integrity.md).

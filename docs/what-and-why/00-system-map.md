@@ -72,6 +72,13 @@
 > with recorder identity and registry-unique references, official
 > receipt requires prior dispatch, and tracking times are validated
 > instants.
+>
+> PR-14 is the PR-14 audit (ADR 19): review assignees resolve to real,
+> preparer-independent people (one active review per revision, retry-
+> idempotent), only the assignee raises item-level questions, every
+> question carries its single field, source clause and named next
+> owner, completed reviews are terminal, and resolution is identity-
+> bound (asker never resolves; named next owner only).
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
