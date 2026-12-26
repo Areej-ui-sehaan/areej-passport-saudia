@@ -24,11 +24,137 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 31 automated tests
+python3 -m unittest discover -s tests -v          # 306 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14 + 15 PR-15)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
-All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later iterations (cases/revisions, evidence, signing, stops, exports) are sequenced in the delivery plan §12 and are not part of PR 1.
+All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later iterations (signing, stops, exports) are sequenced in the delivery plan §12 and are not part of PR 1.
+
+## Implementation — PR 2: Cases, custody, evidence & transport
+
+[docs/pr-2.md](docs/pr-2.md) describes the second iteration (Delivery Plan §12 Iteration 4): batch/revision identity with verified-context asset binding, quantity capture with Indian unit/IST normalisation (A16), declarations, reserve-once lineage splits, sample custody handoffs, immutable lab evidence with independent scope verification (PR-37/A18), and transport reconciliation to a 0.7 kL site balance (PR-36/A17). ADRs live in [docs/what-and-why/](docs/what-and-why/). Same stdlib-only stack:
+
+```bash
+python3 -m unittest discover -s tests -v          # 70 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 3: Immutable inputs
+
+[docs/pr-3.md](docs/pr-3.md) describes the third iteration (Delivery Plan §12 Iteration 5): versioned policies with independent approval and immutable check runs (PR-11/12), submission packet/sealing/dispatch/receipt tracking (PR-13), review questions (PR-14), single-use signing challenges with stale-tab rejection (PR-15), typed decisions (PR-16), and native-signed-evidence distinctions with a section-63 support inventory (PR-38/A19). ADRs 05–07 live in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 122 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 4: Signed decision (status, holds, actuals, disputes)
+
+[docs/pr-4.md](docs/pr-4.md) describes the fourth iteration (Delivery Plan §12 Iteration 6, "signed decision"): computed current status with the §08 precedence table and creation-time snapshots (PR-17), immediate protective holds with a hold-first signing race guard and documented releases (PR-18), escalation notices where e-mail delivery is never acknowledgement (PR-19), execution actuals accepted even after expiry (PR-20), immutable closeout reconciliation balancing the B-047 identity 12,000 = 4,500 + 6,800 + 700 against an authorised tolerance (PR-21), follow-up outcomes where a missing report stays "Unknown" (PR-22), and disputes that reopen closed records without rewriting signed facts (PR-23). ADRs 08–09 live in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 122 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 5: Case identity audit (PR-05)
+
+[docs/pr-5.md](docs/pr-5.md) describes the PR-05 audit pass over the PR-2 case slice: facility-scoped asset identity where a tank name reused on another site binds inside its verified context, scan/typed-ID resolution that blocks ambiguous matches instead of guessing a facility, responsible-person resolution against verified membership, reasoned revisions and related batches for material changes with observable prior lineage, and duplicate-detection warnings with a logged distinctness basis (never an automatic merge). ADR 10 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 142 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 6: Quantity capture audit (PR-06)
+
+[docs/pr-6.md](docs/pr-6.md) describes the PR-06 audit pass over the PR-2 quantity slice: per-unit rate factors (MLD is a megalitre/day, not a kilolitre/day — the old derivation was wrong by 1000×), exact Decimal rate derivation, canonical Indian grouping, submitted-unit retention, coherent missing/zero/estimated/measured states, complete ordered proposed windows with originals retained, validated precision and time zone, and a recorded instrument rate basis required before any rate becomes a volume. ADR 11 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 161 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 7: Declaration audit (PR-07)
+
+[docs/pr-7.md](docs/pr-7.md) describes the PR-07 audit pass over the PR-2 declaration slice: an explicit completeness assertion so an empty declaration list cannot pass silently, capture-time status coherence (restricted⇔reference, disclosed⇔assertion) and duplicate refusal, and restricted-disclosure access derived server-side from actor grants — the HTTP endpoints no longer honour a client-supplied access flag. ADR 12 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 175 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 8: Lineage audit (PR-08)
+
+[docs/pr-8.md](docs/pr-8.md) describes the PR-08 audit pass over the PR-2 lineage slice: split coherence (allocation equals recorded child opening, no self-splits, one split-parent per child, no lineage cycles, no closed-batch splits — all checked inside the write transaction), explicit reasoned merge links that close the merged batch without rewriting history, and revision comparison that flags physical changes hiding under an administrative kind. ADR 13 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 258 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 9: Custody audit (PR-09)
+
+[docs/pr-9.md](docs/pr-9.md) describes the PR-09 audit pass over the PR-2 custody slice: acceptance binds to the offer's named recipient with server-derived sender/recorder identities (no self-acceptance, no sender-org spoofing), receipts are terminal with reasoned denials that dispute the sample, completeness follows the latest handoff in insertion order, receipt references are unique registry-wide, sealed revisions refuse custody mutations, and the missing PR-09 fields land (`storage_ref`, custodian transfer, post-receipt final disposition). ADR 14 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 211 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 10: Evidence audit (PR-10)
+
+[docs/pr-10.md](docs/pr-10.md) describes the PR-10 audit pass over the PR-2 evidence slice: imports always land quarantined/pending (no self-clearing), the computed byte digest is authoritative, correction chains are same-report and single-superseder, scan transitions are monotonic, a human review acceptance gates rule use alongside scan clearance and the in-scope official reference, superseded versions satisfy nothing, and a superseding correction flags decisions taken on the old version — downgrading their reliance until an independent two-step re-verification. ADR 15 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 232 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 11: Policy audit (PR-11)
+
+[docs/pr-11.md](docs/pr-11.md) describes the PR-11 audit pass over the PR-3 policy slice: the PRD versioning fields are required at draft creation, rule shapes and evaluator params are type-validated (no more 500s at evaluation), rule codes are normalised, future-effective activations keep the incumbent active until the new interval starts (no policy-less gap), check runs retain their full input snapshot alongside the digest with bound-respecting `policy_current`, and approval requires MFA plus an independent approver. ADR 16 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 245 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 12: Checks audit (PR-12)
+
+[docs/pr-12.md](docs/pr-12.md) describes the PR-12 audit pass over the PR-3 checks slice: results and blockers now follow the §06 evaluation precedence (prohibition first, then mandatory information, deterministic requirements, advisory last — with all reasons kept), inapplicable results state their scoped policy basis as the rationale, authorised exceptions require a basis reference, a live window and a real rule code (and still can never satisfy a prohibition), corrupt legacy evaluator params degrade to a blocking `unknown` instead of crashing, and a policy covering neither the stage nor the checklist fails closed instead of passing vacuously. ADR 17 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 258 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 13: Submission audit (PR-13)
+
+[docs/pr-13.md](docs/pr-13.md) describes the PR-13 audit pass over the PR-3 submission slice: a sealed revision's packet is the stored manifest and check run (never recomputed from live data, no fresh check run on preview), seal requires the exact destination and shaped declared omissions with identical-parameter retries idempotent and parameter-changing retries refused, the manifest binds the declaration assertion, dispatch/reviewer/official receipts are terminal facts with recorder identity, per-kind unique references, ordering (official receipt after dispatch, reviewer and official independent) and validated instant timestamps. ADR 18 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 274 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 14: Review audit (PR-14)
+
+[docs/pr-14.md](docs/pr-14.md) describes the PR-14 audit pass over the PR-3 review slice: assignees must resolve to real people independent of the preparer (no self-review), one active review per revision with idempotent assignment retry, only the named assignee raises item-level questions, every question carries its single field, source clause and named next owner (missing evidence vs substantive objection preserved for the preparer view), completed reviews are terminal, and resolution is identity-bound — the asker can never resolve their own question and only the named next owner can. ADR 19 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 291 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 15: Signature audit (PR-15)
+
+[docs/pr-15.md](docs/pr-15.md) describes the PR-15 audit pass over the PR-3 signing slice: challenges now bind sealed packets only (never live draft manifests with caller-supplied context), challenge TTLs are server-bounded so garbage refuses validation instead of crashing or minting absurd expiries, delegation evidence is always derived server-side, superseded revisions refuse new challenges while the second-tab race still fails completion with 412 REVISION_SUPERSEDED, and signature history is insertion-ordered. MFA, signer binding, single-use hashed tokens, expiry and explicit refusal were already enforced and are now pinned by tests. ADR 20 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 306 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
 
 ## Repository contents
 

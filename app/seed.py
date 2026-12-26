@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import auth, authority, projects
+from . import (actuals, auth, authority, cases, followups, holds, native_evidence,
+               policies, projects, signing, transport)
 from .db import Store
 from .util import new_id, now_dt, now_iso
 
@@ -102,9 +103,33 @@ def seed_demo(store: Store) -> dict:
     start = (now_dt() - timedelta(days=1)).isoformat().replace("+00:00", "Z")
     end = (now_dt() + timedelta(days=365)).isoformat().replace("+00:00", "Z")
     for person_id, role, actions in [
-        (ROHAN, "utility_reviewer", ["search", "assessment_run", "instrument_record"]),
-        (MEERA, "utility_decision_officer", ["search", "finding_record", "assessment_run", "instrument_record"]),
-        (KABIR, "records_officer", ["search", "export_metadata"]),
+        (ROHAN, "utility_reviewer",
+         ["search", "assessment_run", "instrument_record", "checks_run",
+          "review_assign", "review_question", "decision_record", "receipt_record",
+          "signing_challenge", "signing_complete", "signing_refuse", "policy_approve",
+          "restricted_disclosure_access", "hold_report", "hold_confirm",
+          "escalation_record", "execution_report",
+          "closeout_run", "followup_admin", "followup_assign", "followup_report",
+          "dispute_open", "dispute_review"]),
+        (MEERA, "utility_decision_officer",
+         ["search", "finding_record", "assessment_run", "instrument_record",
+          "checks_run", "exception_record", "review_assign", "review_question",
+          "decision_record", "decision_verify", "receipt_record",
+          "signing_challenge", "signing_complete", "signing_refuse",
+          "policy_approve", "restricted_disclosure_access",
+          "native_evidence_record", "native_evidence_verify",
+          "hold_report", "hold_programme", "hold_confirm", "hold_broaden",
+          "hold_release", "escalation_record", "execution_report", "closeout_run",
+          "closeout_exception", "followup_admin", "followup_assign",
+          "followup_report", "dispute_open", "dispute_review"]),
+        (KABIR, "records_officer",
+         ["search", "export_metadata", "evidence_verify", "checks_run",
+          "decision_verify", "policy_approve", "restricted_disclosure_access",
+          "native_evidence_record",
+          "native_evidence_verify", "hold_report", "hold_confirm", "hold_release",
+          "escalation_record", "execution_report", "closeout_run",
+          "followup_admin", "followup_assign", "followup_report", "dispute_open",
+          "dispute_review"]),
     ]:
         auth.issue_grant(store, util_admin, organisation_id=UTIL_ORG, person_id=person_id,
                          role=role, actions=actions, starts_at=start, expires_at=end,
@@ -159,12 +184,161 @@ def seed_demo(store: Store) -> dict:
     # Baseline assessment: must be REVIEW_REQUIRED (A15).
     authority.evaluate(store, reviewer, profile_version_id=version_id,
                        stream_category="INDUSTRIAL_COMMISSIONING")
+
+    # PR-2 fictional B-047-style batch (PRD 20 flavour): 12 kL opening,
+    # 4.5 kL network delivery, then a 7 kL off-site trip accepted at
+    # 6.8 kL with 0.2 kL returned -> 0.7 kL site balance (A17).
+    batch = cases.create_batch(
+        store, preparer, project_id=project_id, opening_litres_raw="12 kL",
+        opening_state="measured",
+        event_purpose="Commissioning water disposition (fictional)",
+        responsible_person_id=ASHA, source="Tank T-9 gauge (fictional)",
+        physical_boundary="TTC-DC1 commissioning loop (fictional)")
+    cases.set_assets(
+        store, preparer, revision_id=batch["revisions"][0]["id"],
+        facility_id="TTC-DC1",
+        assets=[{"asset_type": "TANK", "external_id": "T-9"},
+                {"asset_type": "POINT", "external_id": "P-2"},
+                {"asset_type": "VALVE", "external_id": "V-9"}])
+    # PRD §20 08:00: the declared additive register links a supplier document.
+    cases.add_declaration(
+        store, preparer, revision_id=batch["revisions"][0]["id"],
+        additive_name="Commissioning inhibitor (fictional)",
+        product_id="INH-DEMO-1", supplier="ChemCo demo (fictional)",
+        sds_version="SDS-DEMO-3", reported_amount="5 L",
+        source="Supplier document (fictional)",
+        completeness_assertion="Complete additive register for the loop (fictional)")
+    route1 = transport.create_consignment(
+        store, preparer, batch_id=batch["id"], dispatch_ref="D-NET-1 (fictional)",
+        declared_litres_raw="4.5 kL", movement_basis="Industrial network P-2 (fictional)")
+    transport.record_receipt(store, officer, consignment_id=route1["id"],
+                             receipt_ref="RCPT-NET-1 (fictional)",
+                             accepted_litres_raw="4.5 kL")
+    route2 = transport.create_consignment(
+        store, preparer, batch_id=batch["id"], dispatch_ref="D-7 (fictional)",
+        declared_litres_raw="7 kL", movement_basis="Off-site route D-7 (fictional)")
+    transport.record_receipt(store, officer, consignment_id=route2["id"],
+                             receipt_ref="RCPT-D7 (fictional)",
+                             accepted_litres_raw="6.8 kL",
+                             returned_litres_raw="0.2 kL")
+
+    # PR-3 fictional policy (Iteration 5): utility policy owner Meera creates;
+    # independent approval by Rohan.  SUBMISSION rules gate sealing; COVERAGE
+    # rules (seeded A15 route assessment) stay blocked until O-2 scope exists.
+    def _rule(code, kind, stage, checklist, severity, clause, reason, resolver,
+              params=None):
+        return {"rule_code": code, "evaluator_kind": kind, "stage": stage,
+                "checklist": checklist, "severity": severity,
+                "clause_ref": clause,
+                "required_evidence": f"Stored evidence for {code} (fictional)",
+                "reason_text": reason, "resolver": resolver,
+                "params": params or {},
+                "test_cases": [{"name": f"{code} boundary fixture (fictional)",
+                                "expected_outcome": "satisfied"},
+                               {"name": f"{code} unknown-input fixture (fictional)",
+                                "expected_outcome": "unknown"}]}
+    policy = policies.create_policy_version(
+        store, officer, policy_key="IN-MH-TTC-DEMO:COMMISSIONING",
+        jurisdiction="IN-MH (fictional)", instrument_ref="Demo policy instrument (fictional)",
+        event_class="COMMISSIONING_DISCHARGE", units_basis="litres (canonical)",
+        delegation_ref=DELEGATION, change_reason="Initial fictional policy",
+        rules=[
+            _rule("QTY_PRESENT", "QUANTITY_PRESENT", "SUBMISSION", "contractor",
+                  "mandatory", "Demo cl. 1 (fictional)", "Recorded quantity required.", "Preparer"),
+            _rule("PARTIES_READY", "PARTIES_READY", "SUBMISSION", "shared",
+                  "mandatory", "Demo cl. 2 (fictional)", "Required parties with delegation.", "Project administrator"),
+            _rule("DECLARATIONS_COMPLETE", "DECLARATIONS_COMPLETE", "SUBMISSION", "shared",
+                  "mandatory", "Demo cl. 3 (fictional)", "No unknown/restricted declaration may pass silently.", "Preparer"),
+            _rule("CUSTODY_COMPLETE", "CUSTODY_COMPLETE", "SUBMISSION", "contractor",
+                  "mandatory", "Demo cl. 4 (fictional)", "Custody must be acknowledged.", "Preparer"),
+            _rule("QTY_SOURCE_ADVISORY", "MANUAL_ATTESTATION", "SUBMISSION", "contractor",
+                  "advisory", "Demo cl. 9 (fictional)", "Record the measurement source.", "Preparer",
+                  {"attestation_field": "measurement_source"}),
+            _rule("ROUTE_RECORDED", "ROUTE_ASSESSMENT", "COVERAGE", "utility",
+                  "mandatory", "Demo cl. 5 (fictional)", "Route obligations must be recorded.", "Utility reviewer"),
+            _rule("LAB_EVIDENCE", "EVIDENCE_MANDATORY", "COVERAGE", "utility",
+                  "mandatory", "Demo cl. 6 (fictional)", "In-scope lab evidence required.", "Utility reviewer",
+                  {"required_matrix": "WASTEWATER"}),
+        ])
+    policies.submit_for_approval(store, officer, policy["id"])
+    policies.approve_policy(store, reviewer, policy["id"])
+
+    # PR-38 fictional external order import: Asha (contractor) records an
+    # issuer-org document; she is recorder, never issuer.  Verification pending.
+    native_evidence.register_signed_artefact(
+        store, preparer, artefact_kind="REGULATOR_ISSUED_DOCUMENT",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Order O-1 (fictional)",
+        raw_content=b"fictional external order bytes (demo)",
+        media_type="application/pdf", batch_revision_id=batch["revisions"][0]["id"],
+        note="Imported via contractor account; verification pending (fictional)")
+
+    # PR-4 fictional Iteration 6 fixture on the seeded batch: a verified
+    # external authorisation (A-6 style), a reported 4.5 kL network movement,
+    # a verbal stop recorded as a protective hold with a separate field
+    # cessation confirmation, a 700 L retained observation (0.5 kL untouched
+    # + 0.2 kL returned), a complete closeout and an open follow-up whose
+    # missing report stays "Unknown".
+    seed_rev = batch["revisions"][0]["id"]
+    win_from = (now_dt() - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    win_to = (now_dt() + timedelta(days=1)).isoformat().replace("+00:00", "Z")
+    demo_dec = signing.record_decision(
+        store, reviewer, revision_id=seed_rev, intent="EXTERNAL_AUTHORISATION",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Order A-6 (fictional)",
+        external_ref="A-6 (fictional)", point_ref="P-2",
+        quantity_basis="12000 L", effective_from=win_from, effective_to=win_to,
+        conditions=[{"code": "NETWORK_READY", "description":
+                     "Network prerequisites recorded (fictional)", "met": True}])
+    signing.verify_decision(store, officer, demo_dec["id"])
+    actuals.record_execution_report(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        bucket="NETWORK_MOVEMENT", route="INDUSTRIAL_NETWORK",
+        started_at=(now_dt() - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+        ended_at=(now_dt() - timedelta(hours=1)).isoformat().replace("+00:00", "Z"),
+        quantity_raw="4.5 kL", quantity_basis="Flow meter total (fictional)",
+        operator_ref="Shift operator (fictional)", receiving_point="P-2",
+        source_ref="RCPT-NET-1 (fictional)",
+        deviations_text="None reported (fictional)")
+    demo_hold = holds.record_hold(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        scope_type="BATCH", kind="reported_direction", source="call",
+        concern_text="Verbal stop direction received at site (fictional)",
+        source_event_ref="CALL-1640-DEMO", contact_ref="Duty phone (fictional)",
+        occurred_at=(now_dt() - timedelta(minutes=30)).isoformat().replace("+00:00", "Z"),
+        backup_ref="Duty backup records desk (fictional)",
+        backup_person_id=KABIR, backup_org_id=UTIL_ORG)
+    holds.record_field_confirmation(
+        store, preparer, demo_hold["id"], cessation_status="ceased",
+        observed_at=(now_dt() - timedelta(minutes=10)).isoformat().replace("+00:00", "Z"),
+        method="call", source_ref="Field log (fictional)",
+        note="Cessation reported separately; the hold itself is not lifted (fictional)")
+    actuals.record_execution_report(
+        store, preparer, batch_id=batch["id"], revision_id=seed_rev,
+        bucket="RETAINED_OBSERVED", route="RETAINED",
+        started_at=now_dt().isoformat().replace("+00:00", "Z"),
+        quantity_raw="700 L", quantity_basis="Tank gauge (fictional)",
+        operator_ref="Shift operator (fictional)", receiving_point="T-9",
+        source_ref="GAUGE-RETAINED-DEMO (fictional)")
+    actuals.create_closeout(
+        store, officer, batch["id"], revision_id=seed_rev,
+        tolerance_litres_raw="500 L",
+        tolerance_basis_ref="Demo tolerance basis (fictional)")
+    demo_definition = followups.create_definition(
+        store, officer, project_id=project_id, code="DEMO-FOLLOWUP-7D",
+        title="Seven-day observation window (fictional)",
+        definition_ref="Utility-approved demo definition (fictional)", window_days=7)
+    followups.assign_followup(
+        store, officer, batch_id=batch["id"], definition_id=demo_definition["id"],
+        revision_id=seed_rev, assignee_person_id=ROHAN, assignee_org_id=UTIL_ORG)
     return _summary(store)
 
 
 def _summary(store: Store) -> dict:
     project = store.q1("SELECT * FROM projects WHERE programme='IN-MH-TTC-DEMO'")
     profile = store.q1("SELECT * FROM authority_profiles WHERE programme='IN-MH-TTC-DEMO'")
-    return {"project_id": project["id"] if project else None,
+    batch = store.q1("SELECT id FROM batches ORDER BY created_at, id LIMIT 1")
+    pol = store.q1("SELECT id FROM policy_versions WHERE status='active' ORDER BY created_at DESC LIMIT 1")
+    return {"policy_id": pol["id"] if pol else None,
+            "project_id": project["id"] if project else None,
             "profile_id": profile["id"] if profile else None,
+            "demo_batch_id": batch["id"] if batch else None,
             "fictional_fixture": "IN-MH-TTC-DEMO"}

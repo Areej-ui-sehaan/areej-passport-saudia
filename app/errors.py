@@ -40,7 +40,8 @@ def concealed_not_found() -> ApiError:
 
 
 def validation(message: str, **extra) -> ApiError:
-    return ApiError(422, "VALIDATION_FAILED", message,
+    code = extra.pop("code", "VALIDATION_FAILED")
+    return ApiError(422, code, message,
                     next_actions=["CORRECT_INPUT"], **extra)
 
 
