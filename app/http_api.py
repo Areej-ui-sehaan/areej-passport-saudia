@@ -23,6 +23,7 @@ from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
 from .http_pr07 import Pr07Handlers
 from .http_pr08 import Pr08Handlers
+from .http_pr09 import Pr09Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -34,7 +35,8 @@ def dev_mode_enabled() -> bool:
     return os.environ.get("BATCH_PASSPORT_DEV_MODE", "") in {"1", "true", "True"}
 
 
-class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
+class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
+             Pr09Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -182,6 +184,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
             lambda a, p, q, b: (200, custody.get_sample(self.store, a, p["sample_id"])))
         r("POST", "/v1/samples/{sample_id}/handoffs", self.record_handoff)
         r("POST", "/v1/custody-handoffs/{handoff_id}/accept", self.accept_handoff)
+        r("POST", "/v1/samples/{sample_id}/final-disposition",
+            self.record_final_disposition)
         r("GET", "/v1/revisions/{revision_id}/custody-completeness",
             self.custody_completeness)
         # PR-10/PR-37 evidence + lab certificates
@@ -315,7 +319,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-8",
+        return 200, {"status": "ok", "release": "pr-9",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -795,6 +799,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
             source_time=body.get("source_time"),
             custodian=body.get("custodian") or "",
             seal_ref=body.get("seal_ref"),
+            storage_ref=body.get("storage_ref") or "",
             final_disposition=body.get("final_disposition") or "")
 
     def record_handoff(self, actor, params, query, body):
@@ -809,7 +814,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
         return 200, custody.accept_handoff(
             self.store, actor, handoff_id=params["handoff_id"],
             acceptance_ref=body.get("acceptance_ref"),
-            receipt_status=body.get("receipt_status") or "accepted")
+            receipt_status=body.get("receipt_status") or "accepted",
+            receipt_reason=body.get("receipt_reason") or "")
 
     def custody_completeness(self, actor, params, query, body):
         cases.get_revision(self.store, actor, params["revision_id"])  # access gate
@@ -985,5 +991,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-8 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-9 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

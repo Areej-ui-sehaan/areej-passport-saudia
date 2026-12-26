@@ -47,3 +47,13 @@ official reference.
   mutation / duplicate quantity).
 - Scope verification failing closed (out_of_scope still keeps the file) matches the
   PRD "an out-of-scope report remains evidence of what was submitted".
+
+> **PR-09 audit amendment (ADR 14).** The PR-09 slice is hardened: sender
+> and acceptor identities are server-derived and acceptance binds to the
+> offer's named recipient; receipts are terminal (denied/broken need a ref
+> and enumerated reason and mark the sample disputed); completeness follows
+> the *latest* handoff in insertion order; receipt references are unique
+> registry-wide; sealed revisions refuse custody mutations; and the missing
+> PR-09 fields land (`storage_ref`, custodian transfer on receipt, a
+> post-receipt final-disposition transition). See
+> [`14-custody-receipt-binding.md`](14-custody-receipt-binding.md).
