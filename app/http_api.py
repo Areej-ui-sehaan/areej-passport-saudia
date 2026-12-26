@@ -20,6 +20,7 @@ from . import (actuals, auth, authority, cases, custody, disputes, evidence,
                signing, status as statussvc, submissions, transport)
 from .db import Store
 from .http_iter6 import Iter6Handlers
+from .http_pr05 import Pr05Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -31,7 +32,7 @@ def dev_mode_enabled() -> bool:
     return os.environ.get("BATCH_PASSPORT_DEV_MODE", "") in {"1", "true", "True"}
 
 
-class Router(Iter6Handlers):
+class Router(Iter6Handlers, Pr05Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -159,6 +160,17 @@ class Router(Iter6Handlers):
         r("POST", "/v1/batches/{batch_id}/splits", self.split_batch)
         r("GET", "/v1/batches/{batch_id}/splits",
             lambda a, p, q, b: (200, {"items": cases.list_splits(self.store, a, p["batch_id"])}))
+        # PR-5 (PR-05 audit): verified-context resolution, related batches,
+        # lineage and duplicate detection.
+        r("POST", "/v1/projects/{project_id}/asset-resolution", self.resolve_asset)
+        r("POST", "/v1/batches/{batch_id}/related", self.create_related_batch)
+        r("GET", "/v1/batches/{batch_id}/lineage",
+            lambda a, p, q, b: (200, cases.batch_lineage(self.store, a, p["batch_id"])))
+        r("GET", "/v1/batches/{batch_id}/duplicates",
+            lambda a, p, q, b: (200, cases.duplicate_candidates(self.store, a, batch_id=p["batch_id"])))
+        r("POST", "/v1/batches/{batch_id}/distinctness", self.record_distinctness)
+        r("GET", "/v1/batches/{batch_id}/distinctness",
+            lambda a, p, q, b: (200, {"items": cases.list_distinctness_reviews(self.store, a, p["batch_id"])}))
         # PR-09 custody
         r("POST", "/v1/samples", self.create_sample)
         r("GET", "/v1/samples/{sample_id}",
@@ -298,7 +310,7 @@ class Router(Iter6Handlers):
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-4",
+        return 200, {"status": "ok", "release": "pr-5",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -712,8 +724,9 @@ class Router(Iter6Handlers):
             self.store, actor, batch_id=params["batch_id"],
             kind=body.get("kind") or "material",
             change_reason=body.get("change_reason") or "",
-            source=body.get("source") or "",
-            physical_boundary=body.get("physical_boundary") or "")
+            # None (absent) inherits source/boundary from the predecessor.
+            source=body.get("source"),
+            physical_boundary=body.get("physical_boundary"))
 
     def set_assets(self, actor, params, query, body):
         return 200, cases.set_assets(
@@ -964,5 +977,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-4 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-5 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

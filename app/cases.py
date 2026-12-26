@@ -25,6 +25,7 @@ from .quantities import (parse_volume, parse_decimal, parse_numeric_value,
 from .util import new_id, now_iso, parse_instant
 
 ASSET_TYPES = {"SYSTEM", "TANK", "VALVE", "POINT", "SOURCE"}
+RELATED_RELATIONS = {"material_change", "replacement", "continuation"}
 BATCH_ACTIONS = {"batch_create", "batch_save", "revision_seal",
                  "declaration_record", "lineage_split", "lineage_merge"}
 
@@ -52,22 +53,52 @@ def require_unsealed(rev) -> None:
                          code="REVISION_SEALED", revision_id=rev.get("id"))
 
 # ------------------------------------------------------------- batch + rev
-def create_batch(store: Store, actor: Actor, *, project_id, opening_litres_raw=None,
-                 opening_state="unknown", event_purpose="", responsible_person_id=None,
-                 source="", physical_boundary="") -> dict:
-    projects.accessible_project_or_404(store, actor, project_id)
-    auth.check_action(store, actor, "batch_create", project_id=project_id)
-    opening = None
-    if opening_litres_raw is not None and str(opening_litres_raw).strip():
-        vol = parse_volume(str(opening_litres_raw))
-        if vol.is_rate:
-            raise validation("A batch opening volume cannot be a rate unit.",
-                             field="opening_litres_raw")
-        opening = litres_to_str(vol.litres)
+def _text(value) -> str:
+    return str(value).strip() if value is not None else ""
+
+
+def _validate_responsible_person(store: Store, responsible_person_id):
+    """PR-05 field contract: ``draft.case_id`` resolves from verified
+    membership; client-supplied ownership is insufficient.  A named
+    responsible person must therefore be a real, active person holding an
+    active membership - a bare string is never stored as fact."""
+    person_id = _text(responsible_person_id) or None
+    if person_id is None:
+        return None
+    person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
+    member = store.q1(
+        "SELECT id FROM memberships WHERE person_id=? AND status='active' LIMIT 1",
+        (person_id,))
+    if not person or person["status"] != "active" or not member:
+        raise validation(
+            "responsible_person_id does not resolve to a person with an "
+            "active membership.",
+            code="RESPONSIBLE_PERSON_UNRESOLVED",
+            responsible_person_id=person_id)
+    return person_id
+
+
+def _parse_opening(opening_litres_raw):
+    if opening_litres_raw is None or not str(opening_litres_raw).strip():
+        return None
+    vol = parse_volume(str(opening_litres_raw))
+    if vol.is_rate:
+        raise validation("A batch opening volume cannot be a rate unit.",
+                         field="opening_litres_raw")
+    return litres_to_str(vol.litres)
+
+
+def _coerce_opening_state(opening_state):
     if (opening_state or "unknown").lower() == "unknown":
-        state = "unknown"
-    else:
-        state = coerce_state(opening_state)
+        return "unknown"
+    return coerce_state(opening_state)
+
+
+def _mint_batch(store: Store, actor: Actor, *, project_id, opening, state,
+                event_purpose, responsible_person_id, source,
+                physical_boundary, lineage=None) -> str:
+    """Insert batch + revision 1 atomically; with ``lineage`` also records
+    the prior-batch link so a physical change keeps its predecessor."""
     batch_id = new_id("BAT")
     rev_id = new_id("REV")
     with store.tx() as conn:
@@ -76,24 +107,86 @@ def create_batch(store: Store, actor: Actor, *, project_id, opening_litres_raw=N
             "event_purpose,responsible_person_id,status,created_by_org,"
             "created_by_person,created_at,current_revision_no) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,1)",
-            (batch_id, project_id, opening, state, (event_purpose or ""),
-             responsible_person_id or None, "draft", actor.acting_org_id,
+            (batch_id, project_id, opening, state, event_purpose,
+             responsible_person_id, "draft", actor.acting_org_id,
              actor.person_id, now_iso()))
         conn.execute(
             "INSERT INTO batch_revisions(id,batch_id,revision_no,kind,change_reason,"
             "source,physical_boundary,created_by_person,created_at) "
             "VALUES(?,?,1,'material','Initial draft',?,?,?,?)",
-            (rev_id, batch_id, source or "", physical_boundary or "",
+            (rev_id, batch_id, source, physical_boundary,
              actor.person_id, now_iso()))
+        payload = {"opening_litres": opening, "state": state}
+        action = "BATCH_REGISTERED"
+        if lineage:
+            conn.execute(
+                "INSERT INTO batch_lineage_links(id,batch_id,prior_batch_id,"
+                "relation,reason,created_by_person,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (new_id("LIN"), batch_id, lineage["prior_batch_id"],
+                 lineage["relation"], lineage["reason"], actor.person_id,
+                 now_iso()))
+            action = "BATCH_RELATED_CREATED"
+            payload.update({"prior_batch_id": lineage["prior_batch_id"],
+                            "relation": lineage["relation"]})
         store.append_event(conn, organisation_id=actor.acting_org_id, project_id=project_id,
-                           actor_person_id=actor.person_id, action="BATCH_REGISTERED",
-                           entity_type="batch", entity_id=batch_id,
-                           payload={"opening_litres": opening, "state": state})
+                           actor_person_id=actor.person_id, action=action,
+                           entity_type="batch", entity_id=batch_id, payload=payload)
+    return batch_id
+
+
+def create_batch(store: Store, actor: Actor, *, project_id, opening_litres_raw=None,
+                 opening_state="unknown", event_purpose="", responsible_person_id=None,
+                 source="", physical_boundary="") -> dict:
+    projects.accessible_project_or_404(store, actor, project_id)
+    auth.check_action(store, actor, "batch_create", project_id=project_id)
+    opening = _parse_opening(opening_litres_raw)
+    state = _coerce_opening_state(opening_state)
+    responsible = _validate_responsible_person(store, responsible_person_id)
+    batch_id = _mint_batch(
+        store, actor, project_id=project_id, opening=opening, state=state,
+        event_purpose=_text(event_purpose), responsible_person_id=responsible,
+        source=_text(source), physical_boundary=_text(physical_boundary))
+    return get_batch(store, actor, batch_id)
+
+
+def create_related_batch(store: Store, actor: Actor, *, prior_batch_id,
+                         opening_litres_raw=None, opening_state="unknown",
+                         event_purpose="", responsible_person_id=None,
+                         source=None, physical_boundary="",
+                         relation="material_change", reason="") -> dict:
+    """PR-05 material-change rule: when a physical change means the earlier
+    description is no longer representative, mint a new related batch and
+    link it to its prior batch in the same transaction.  The predecessor
+    (signed or not) is retained untouched; corrections that do not change
+    the physical description belong in a reasoned new revision instead."""
+    prior = require_batch_access(store, actor, prior_batch_id)
+    auth.check_action(store, actor, "batch_create", project_id=prior["project_id"])
+    if not _text(reason):
+        raise missing_basis("reason")
+    if relation not in RELATED_RELATIONS:
+        raise validation("relation is not recognised.",
+                         allowed=sorted(RELATED_RELATIONS))
+    responsible = _validate_responsible_person(store, responsible_person_id)
+    opening = _parse_opening(opening_litres_raw)
+    state = _coerce_opening_state(opening_state)
+    cur = store.q1(
+        "SELECT source, physical_boundary FROM batch_revisions WHERE batch_id=? "
+        "ORDER BY revision_no DESC LIMIT 1", (prior["id"],))
+    batch_id = _mint_batch(
+        store, actor, project_id=prior["project_id"], opening=opening, state=state,
+        event_purpose=_text(event_purpose) or prior["event_purpose"],
+        responsible_person_id=responsible,
+        source=_text(source) or (cur["source"] if cur else ""),
+        physical_boundary=_text(physical_boundary)
+        or (cur["physical_boundary"] if cur else ""),
+        lineage={"prior_batch_id": prior["id"], "relation": relation,
+                 "reason": _text(reason)})
     return get_batch(store, actor, batch_id)
 
 
 def add_revision(store: Store, actor: Actor, *, batch_id, kind="material",
-                 change_reason="", source="", physical_boundary="") -> dict:
+                 change_reason="", source=None, physical_boundary=None) -> dict:
     batch = require_batch_access(store, actor, batch_id)
     auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
     if batch["status"] == "closed":
@@ -102,18 +195,28 @@ def add_revision(store: Store, actor: Actor, *, batch_id, kind="material",
     if kind not in {"material", "administrative"}:
         raise validation("revision kind must be material or administrative.",
                          allowed=["material", "administrative"])
+    # Material-change rule: correcting a transcription error creates a new
+    # revision WITH a reason; the predecessor revision is retained as-is.
+    if not _text(change_reason):
+        raise missing_basis("change_reason")
     rev_id = new_id("REV")
     with store.tx() as conn:
         cur = conn.execute(
-            "SELECT id, revision_no FROM batch_revisions WHERE batch_id=? "
+            "SELECT id, revision_no, source, physical_boundary "
+            "FROM batch_revisions WHERE batch_id=? "
             "ORDER BY revision_no DESC LIMIT 1", (batch_id,)).fetchone()
         next_no = (cur["revision_no"] + 1) if cur else 1
+        # Source/boundary carry forward unless explicitly corrected on the
+        # new revision; a successor never silently blanks its predecessor.
+        source_text = _text(source) or (cur["source"] if cur else "")
+        boundary_text = _text(physical_boundary) \
+            or (cur["physical_boundary"] if cur else "")
         conn.execute(
             "INSERT INTO batch_revisions(id,batch_id,revision_no,parent_revision_id,"
             "kind,change_reason,source,physical_boundary,created_by_person,created_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (rev_id, batch_id, next_no, cur["id"] if cur else None, kind,
-             change_reason or "", source or "", physical_boundary or "",
+             _text(change_reason), source_text, boundary_text,
              actor.person_id, now_iso()))
         conn.execute("UPDATE batches SET current_revision_no=? WHERE id=?",
                      (next_no, batch_id))
@@ -128,6 +231,7 @@ def get_batch(store: Store, actor: Actor, batch_id) -> dict:
     batch = require_batch_access(store, actor, batch_id)
     batch["revisions"] = list_revisions(store, actor, batch_id)
     batch["remaining_opening_litres"] = remaining_parent_volume(store, batch_id)
+    batch["lineage"] = batch_lineage(store, actor, batch_id)
     return batch
 
 
@@ -153,56 +257,168 @@ def list_revisions(store: Store, actor: Actor, batch_id):
         (batch_id,))]
 
 
+def batch_lineage(store: Store, actor: Actor, batch_id) -> dict:
+    """PR-05 prior lineage, observable from both sides: the revision chain
+    (parent links), volume splits in which this batch is parent or child,
+    and related-batch links from physical (material) changes."""
+    require_batch_access(store, actor, batch_id)
+    revisions = [{
+        "id": r["id"], "revision_no": r["revision_no"],
+        "parent_revision_id": r["parent_revision_id"], "kind": r["kind"],
+        "sealed_at": r["sealed_at"],
+    } for r in store.q(
+        "SELECT id, revision_no, parent_revision_id, kind, sealed_at "
+        "FROM batch_revisions WHERE batch_id=? ORDER BY revision_no",
+        (batch_id,))]
+    prior, children = [], []
+    for r in store.q(
+            "SELECT id, parent_batch_id, allocated_litres, reserved_at "
+            "FROM batch_splits WHERE child_batch_id=? ORDER BY reserved_at",
+            (batch_id,)):
+        prior.append({"relation": "split", "prior_batch_id": r["parent_batch_id"],
+                      "child_batch_id": batch_id, "split_id": r["id"],
+                      "allocated_litres": r["allocated_litres"],
+                      "created_at": r["reserved_at"]})
+    for r in store.q(
+            "SELECT id, child_batch_id, allocated_litres, reserved_at "
+            "FROM batch_splits WHERE parent_batch_id=? ORDER BY reserved_at",
+            (batch_id,)):
+        children.append({"relation": "split", "prior_batch_id": batch_id,
+                         "child_batch_id": r["child_batch_id"],
+                         "split_id": r["id"],
+                         "allocated_litres": r["allocated_litres"],
+                         "created_at": r["reserved_at"]})
+    for r in store.q(
+            "SELECT id, prior_batch_id, relation, reason, created_at "
+            "FROM batch_lineage_links WHERE batch_id=? ORDER BY created_at",
+            (batch_id,)):
+        prior.append({"relation": r["relation"],
+                      "prior_batch_id": r["prior_batch_id"],
+                      "child_batch_id": batch_id, "lineage_link_id": r["id"],
+                      "reason": r["reason"], "created_at": r["created_at"]})
+    for r in store.q(
+            "SELECT id, batch_id, relation, reason, created_at "
+            "FROM batch_lineage_links WHERE prior_batch_id=? ORDER BY created_at",
+            (batch_id,)):
+        children.append({"relation": r["relation"], "prior_batch_id": batch_id,
+                         "child_batch_id": r["batch_id"],
+                         "lineage_link_id": r["id"], "reason": r["reason"],
+                         "created_at": r["created_at"]})
+    return {"batch_id": batch_id, "revisions": revisions,
+            "prior_batches": prior, "child_batches": children}
+
+
 # ------------------------------------------------------------- assets (PR-05)
+def _asset_candidates(store: Store, project_id, asset_type, external_id,
+                      facility_id=None):
+    """Facility-scoped asset bindings in this project for one typed/scanned
+    ID.  Identity is (facility, type, external_id): matching is
+    case-insensitive on the external ID (scanners and keyboards disagree
+    on case and stray whitespace must not mint a second asset)."""
+    sql = ("SELECT ba.facility_id, ba.asset_type, ba.external_id, ba.alias, "
+           "ba.revision_id, b.id AS batch_id "
+           "FROM batch_assets ba "
+           "JOIN batch_revisions r ON r.id=ba.revision_id "
+           "JOIN batches b ON b.id=r.batch_id "
+           "WHERE b.project_id=? AND ba.asset_type=? "
+           "AND UPPER(ba.external_id)=UPPER(?)")
+    params = [project_id, asset_type, external_id]
+    if facility_id is not None:
+        sql += " AND ba.facility_id=?"
+        params.append(facility_id)
+    sql += " ORDER BY ba.facility_id, b.id, ba.revision_id"
+    return [dict(r) for r in store.q(sql, tuple(params))]
+
+
+def resolve_asset(store: Store, actor: Actor, *, project_id, facility_id=None,
+                  asset_type, external_id) -> dict:
+    """PR-05: a scan or typed ID resolves only inside the verified context.
+
+    With ``facility_id`` pinned, only bindings at that facility can match -
+    the same tank label at another site is a different asset and never
+    leaks into the result.  Without a pinned facility, matches spanning
+    more than one facility are ambiguous and block with
+    ``AMBIGUOUS_ASSET_BINDING`` instead of guessing a site."""
+    projects.accessible_project_or_404(store, actor, project_id)
+    atype = _text(asset_type).upper()
+    if atype not in ASSET_TYPES:
+        raise validation("asset_type is not recognised.", allowed=sorted(ASSET_TYPES))
+    ext = _text(external_id)
+    if not ext:
+        raise missing_basis("external_id")
+    facility = _text(facility_id) or None
+    if facility is not None:
+        candidates = _asset_candidates(store, project_id, atype, ext, facility)
+        return {"resolved": bool(candidates), "project_id": project_id,
+                "facility_id": facility, "asset_type": atype, "external_id": ext,
+                "candidates": candidates}
+    candidates = _asset_candidates(store, project_id, atype, ext)
+    facilities = sorted({c["facility_id"] for c in candidates})
+    if len(facilities) > 1:
+        raise validation(
+            "Asset ID is ambiguous across facilities; pin the verified "
+            "facility context before binding.",
+            code="AMBIGUOUS_ASSET_BINDING", asset_type=atype, external_id=ext,
+            candidate_facilities=facilities)
+    return {"resolved": bool(candidates), "project_id": project_id,
+            "facility_id": facilities[0] if facilities else None,
+            "asset_type": atype, "external_id": ext, "candidates": candidates}
+
+
 def set_assets(store: Store, actor: Actor, *, revision_id, facility_id,
                assets) -> dict:
+    """Bind facility-scoped assets to a draft revision.
+
+    The facility is the verified context and is mandatory: without it a
+    typed/scanned ID cannot resolve unambiguously (see ``resolve_asset``).
+    The same label may legitimately be reused at another facility - it is
+    then a different facility-scoped asset.  IDs are normalised (trimmed,
+    type upper-cased) so whitespace/case variants cannot bypass ambiguity
+    checks, and a duplicate inside one binding is refused rather than
+    silently de-duplicated."""
+    facility = _text(facility_id)
+    if not facility:
+        raise missing_basis("facility_id")
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
     require_unsealed(dict(rev))
     batch = require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
+    normalised, seen = [], set()
     for a in assets or []:
-        if not a.get("external_id") or not a.get("asset_type"):
+        if not isinstance(a, dict):
+            raise validation("assets[] entries must be objects.")
+        atype = _text(a.get("asset_type")).upper()
+        ext = _text(a.get("external_id"))
+        if not ext or not atype:
             raise missing_basis("assets[].external_id/asset_type")
-        atype = (a["asset_type"] or "").upper()
         if atype not in ASSET_TYPES:
-            raise validation("asset_type is not recognised.", allowed=sorted(ASSET_TYPES))
-        _assert_asset_context(store, batch["project_id"], facility_id, atype,
-                              str(a["external_id"]))
+            raise validation("asset_type is not recognised.",
+                             allowed=sorted(ASSET_TYPES))
+        key = (atype, ext.upper())
+        if key in seen:
+            raise validation(
+                "The same asset is bound twice in this revision.",
+                code="DUPLICATE_ASSET_BINDING", asset_type=atype, external_id=ext)
+        seen.add(key)
+        normalised.append((atype, ext, _text(a.get("alias"))))
     with store.tx() as conn:
         conn.execute("DELETE FROM batch_assets WHERE revision_id=?", (revision_id,))
-        for a in assets or []:
+        for atype, ext, alias in normalised:
             conn.execute(
-                "INSERT OR IGNORE INTO batch_assets(revision_id,facility_id,"
+                "INSERT INTO batch_assets(revision_id,facility_id,"
                 "asset_type,external_id,alias) VALUES(?,?,?,?,?)",
-                (revision_id, facility_id, (a["asset_type"]).upper(),
-                 str(a["external_id"]), a.get("alias") or ""))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=batch["project_id"], actor_person_id=actor.person_id,
-                           action="BATCH_ASSETS_SET", entity_type="batch_revision",
-                           entity_id=revision_id,
-                           payload={"facility_id": facility_id, "count": len(assets or [])})
+                (revision_id, facility, atype, ext, alias))
+        store.append_event(
+            conn, organisation_id=actor.acting_org_id,
+            project_id=batch["project_id"], actor_person_id=actor.person_id,
+            action="BATCH_ASSETS_SET", entity_type="batch_revision",
+            entity_id=revision_id,
+            payload={"facility_id": facility, "count": len(normalised),
+                     "assets": [{"asset_type": t, "external_id": e}
+                                for t, e, _ in normalised]})
     return get_revision(store, actor, revision_id)
-
-
-def _assert_asset_context(store: Store, project_id, facility_id, asset_type,
-                          external_id):
-    """PR-05: an ID resolves only inside the verified context; ambiguity blocks
-    binding.  The same (type, external_id) under a different facility in this
-    project is ambiguous and must not be silently bound."""
-    rows = store.q(
-        "SELECT DISTINCT ba.facility_id FROM batch_assets ba "
-        "JOIN batch_revisions r ON r.id=ba.revision_id "
-        "JOIN batches b ON b.id=r.batch_id "
-        "WHERE b.project_id=? AND ba.asset_type=? AND ba.external_id=?",
-        (project_id, asset_type, external_id))
-    facilities = {r["facility_id"] for r in rows}
-    if facilities and facility_id not in facilities:
-        raise validation(
-            "Asset ID is ambiguous across facilities and cannot be bound here.",
-            code="AMBIGUOUS_ASSET_BINDING", asset_type=asset_type,
-            external_id=external_id, candidate_facilities=sorted(facilities))
 
 
 # ------------------------------------------------------------- quantity (PR-06)
@@ -426,4 +642,143 @@ def list_splits(store: Store, actor: Actor, parent_batch_id) -> list:
     require_batch_access(store, actor, parent_batch_id)
     return [dict(r) for r in store.q(
         "SELECT * FROM batch_splits WHERE parent_batch_id=?", (parent_batch_id,))]
+
+
+# ------------------------------------------- duplicate detection (PRD 04)
+def _batch_asset_keys(store: Store, batch_id):
+    """Asset bindings of a batch keyed by facility-scoped identity."""
+    keys = {}
+    for r in store.q(
+            "SELECT DISTINCT ba.facility_id, ba.asset_type, ba.external_id, "
+            "ba.alias FROM batch_assets ba "
+            "JOIN batch_revisions r ON r.id=ba.revision_id "
+            "WHERE r.batch_id=? ORDER BY ba.facility_id, ba.asset_type, "
+            "ba.external_id", (batch_id,)):
+        keys[(r["facility_id"], r["asset_type"], r["external_id"].upper())] = {
+            "facility_id": r["facility_id"], "asset_type": r["asset_type"],
+            "external_id": r["external_id"], "alias": r["alias"]}
+    return keys
+
+
+def _batch_intervals(store: Store, batch_id) -> list:
+    return [{
+        "revision_id": r["revision_id"],
+        "start": r["proposed_interval_start"],
+        "end": r["proposed_interval_end"],
+    } for r in store.q(
+        "SELECT q.revision_id, q.proposed_interval_start, "
+        "q.proposed_interval_end FROM batch_quantities q "
+        "JOIN batch_revisions r ON r.id=q.revision_id "
+        "WHERE r.batch_id=? AND q.proposed_interval_start IS NOT NULL "
+        "AND q.proposed_interval_end IS NOT NULL "
+        "ORDER BY q.proposed_interval_start", (batch_id,))]
+
+
+def _batch_summary(store: Store, batch) -> dict:
+    """Side-by-side comparison shape for duplicate review."""
+    return {
+        "id": batch["id"], "project_id": batch["project_id"],
+        "opening_litres": batch["opening_litres"],
+        "opening_state": batch["opening_state"],
+        "event_purpose": batch["event_purpose"],
+        "responsible_person_id": batch["responsible_person_id"],
+        "status": batch["status"],
+        "current_revision_no": batch["current_revision_no"],
+        "created_at": batch["created_at"],
+        "assets": sorted(_batch_asset_keys(store, batch["id"]).values(),
+                         key=lambda a: (a["facility_id"], a["asset_type"],
+                                        a["external_id"].upper())),
+        "intervals": _batch_intervals(store, batch["id"]),
+    }
+
+
+def duplicate_candidates(store: Store, actor: Actor, *, batch_id) -> dict:
+    """Warn on another batch in the same project reusing the same
+    facility/asset external reference, flagging overlapping proposed
+    windows.  This only warns and offers a side-by-side review: physical
+    records are never merged automatically."""
+    batch = require_batch_access(store, actor, batch_id)
+    mine = _batch_asset_keys(store, batch["id"])
+    my_intervals = _batch_intervals(store, batch["id"])
+    warnings = []
+    for other in store.q(
+            "SELECT * FROM batches WHERE project_id=? AND id<>? "
+            "ORDER BY created_at, id", (batch["project_id"], batch["id"])):
+        theirs = _batch_asset_keys(store, other["id"])
+        shared_keys = sorted(set(mine) & set(theirs))
+        # A reused external reference at another facility is legitimate
+        # (facility-scoped identity) but still worth a reviewer's eye.
+        reused = []
+        for (fac, atype, ext), asset in sorted(theirs.items()):
+            if fac not in {k[0] for k in mine if k[1:] == (atype, ext)} \
+                    and any(k[1:] == (atype, ext) for k in mine):
+                reused.append(asset)
+        if not shared_keys and not reused:
+            continue
+        shared = [mine[k] for k in shared_keys]
+        other_intervals = _batch_intervals(store, other["id"])
+        # Stored instants are UTC-canonical ISO strings, so lexicographic
+        # comparison is chronological here.
+        overlap = any(i["start"] < j["end"] and j["start"] < i["end"]
+                      for i in my_intervals for j in other_intervals)
+        if overlap:
+            code = "POSSIBLE_DUPLICATE_OVERLAP"
+        elif shared_keys:
+            code = "POSSIBLE_DUPLICATE_SHARED_ASSET"
+        else:
+            code = "POSSIBLE_DUPLICATE_REUSED_REFERENCE"
+        warnings.append({
+            "code": code,
+            "other_batch_id": other["id"],
+            "shared_assets": shared,
+            "reused_references": reused,
+            "overlapping_window": overlap,
+            "side_by_side": {"batch": _batch_summary(store, batch),
+                             "other": _batch_summary(store, other)},
+        })
+    return {"batch_id": batch["id"], "project_id": batch["project_id"],
+            "warnings": warnings, "auto_merge": False}
+
+
+def record_distinctness(store: Store, actor: Actor, *, batch_id,
+                        other_batch_id, basis) -> dict:
+    """Log the person and basis for treating two similar cases as distinct.
+    There is deliberately no merge path: both records stay independent."""
+    batch = require_batch_access(store, actor, batch_id)
+    other = require_batch_access(store, actor, other_batch_id)
+    if batch["id"] == other["id"]:
+        raise validation("A batch cannot be reviewed against itself.",
+                         code="DISTINCTNESS_SELF")
+    if batch["project_id"] != other["project_id"]:
+        raise validation("Distinctness review is within one project.",
+                         code="DISTINCTNESS_CROSS_PROJECT")
+    if not _text(basis):
+        raise missing_basis("basis")
+    auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
+    review_id = new_id("DST")
+    with store.tx() as conn:
+        conn.execute(
+            "INSERT INTO batch_distinctness_reviews(id,batch_id,other_batch_id,"
+            "basis,reviewed_by_person,reviewed_by_org,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (review_id, batch["id"], other["id"], _text(basis),
+             actor.person_id, actor.acting_org_id, now_iso()))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=batch["project_id"],
+                           actor_person_id=actor.person_id,
+                           action="BATCH_DISTINCTNESS_RECORDED",
+                           entity_type="batch", entity_id=batch["id"],
+                           payload={"other_batch_id": other["id"],
+                                    "basis": _text(basis),
+                                    "review_id": review_id})
+    row = store.q1("SELECT * FROM batch_distinctness_reviews WHERE id=?",
+                   (review_id,))
+    return dict(row)
+
+
+def list_distinctness_reviews(store: Store, actor: Actor, batch_id) -> list:
+    require_batch_access(store, actor, batch_id)
+    return [dict(r) for r in store.q(
+        "SELECT * FROM batch_distinctness_reviews WHERE batch_id=? "
+        "ORDER BY created_at, id", (batch_id,))]
 

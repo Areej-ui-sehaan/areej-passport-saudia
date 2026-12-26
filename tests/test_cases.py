@@ -35,16 +35,22 @@ class TestCaseIdentity(CaseFixture):
         with self.assertRaises(ApiError):
             self.make_batch("120 KLD")
 
-    def test_tank_name_reuse_on_another_facility_blocks_binding(self):
+    def test_tank_name_reuse_on_another_facility_resolves_in_verified_context(self):
+        # PR-05 audit (docs/pr-5.md): asset identity is facility-scoped, so
+        # the same tank label at another site binds when that site is the
+        # pinned verified context; ambiguity only blocks resolution when no
+        # facility is pinned (see tests/test_pr05_case_identity.py).
         b1, b2 = self.make_batch(), self.make_batch()
         cases.set_assets(self.store, self.preparer,
                          revision_id=self.first_revision(b1), facility_id="FAC-A",
                          assets=[{"asset_type": "TANK", "external_id": "T-77"}])
-        # Same tank label resolves only inside its verified facility context.
+        out = cases.set_assets(self.store, self.preparer,
+                               revision_id=self.first_revision(b2), facility_id="FAC-B",
+                               assets=[{"asset_type": "TANK", "external_id": "T-77"}])
+        self.assertEqual(out["assets"][0]["facility_id"], "FAC-B")
         with self.assertRaises(ApiError) as ctx:
-            cases.set_assets(self.store, self.preparer,
-                             revision_id=self.first_revision(b2), facility_id="FAC-B",
-                             assets=[{"asset_type": "TANK", "external_id": "T-77"}])
+            cases.resolve_asset(self.store, self.preparer, project_id=self.pid,
+                                asset_type="TANK", external_id="T-77")
         self.assertEqual(ctx.exception.code, "AMBIGUOUS_ASSET_BINDING")
 
     def test_revisions_are_append_only_and_numbered(self):

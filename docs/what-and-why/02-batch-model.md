@@ -27,7 +27,9 @@ parent remainder.
 - Asset IDs are stored per `revision_id` + `facility_id`; "resolve only inside
   the verified context" is enforced by the service layer: an asset external_id is
   looked up under the batch's project/facility, and an ambiguous (multi-site)
-  match raises rather than binding.
+  match raises rather than binding. *(Refined by ADR 10 / PR-5: identity is
+  facility-scoped (`resolve_asset`), so reuse at a pinned second facility
+  binds; ambiguity blocks unpinned resolution.)*
 - Declarations keep `status` (`unknown/declared/disclosed/restricted`) and a
   `restricted_ref`; the completeness check is explicit and never infers a passing
   default from an unknown additive.
