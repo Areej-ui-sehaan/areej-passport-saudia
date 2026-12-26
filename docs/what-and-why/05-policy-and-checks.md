@@ -52,3 +52,13 @@ evidence, severity) changes without a release, but stays independently approved.
 > snapshot (not just its digest) and expose `policy_current`, currentness
 > respects effective bounds, and approval explicitly requires MFA. See
 > [`16-policy-versioning-integrity.md`](16-policy-versioning-integrity.md).
+>
+> **PR-12 audit amendment (ADR 17).** Check evaluation now applies the
+> §06 precedence (prohibition first, then mandatory information, then
+> deterministic, advisory last — all reasons kept), inapplicable results
+> state their scoped basis as the rationale, exceptions require a basis
+> reference, a live window and a real rule code, corrupt legacy params
+> degrade to a blocking `unknown` instead of a crash, and a policy with no
+> rules for the requested stage/checklist blocks instead of passing
+> vacuously. See
+> [`17-check-evaluation-precedence-and-exceptions.md`](17-check-evaluation-precedence-and-exceptions.md).

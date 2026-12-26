@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 245 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11)
+python3 -m unittest discover -s tests -v          # 258 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -89,7 +89,7 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 [docs/pr-8.md](docs/pr-8.md) describes the PR-08 audit pass over the PR-2 lineage slice: split coherence (allocation equals recorded child opening, no self-splits, one split-parent per child, no lineage cycles, no closed-batch splits — all checked inside the write transaction), explicit reasoned merge links that close the merged batch without rewriting history, and revision comparison that flags physical changes hiding under an administrative kind. ADR 13 lives in [docs/what-and-why/](docs/what-and-why/).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 245 automated tests
+python3 -m unittest discover -s tests -v          # 258 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -117,6 +117,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 245 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 12: Checks audit (PR-12)
+
+[docs/pr-12.md](docs/pr-12.md) describes the PR-12 audit pass over the PR-3 checks slice: results and blockers now follow the §06 evaluation precedence (prohibition first, then mandatory information, deterministic requirements, advisory last — with all reasons kept), inapplicable results state their scoped policy basis as the rationale, authorised exceptions require a basis reference, a live window and a real rule code (and still can never satisfy a prohibition), corrupt legacy evaluator params degrade to a blocking `unknown` instead of crashing, and a policy covering neither the stage nor the checklist fails closed instead of passing vacuously. ADR 17 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 258 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
