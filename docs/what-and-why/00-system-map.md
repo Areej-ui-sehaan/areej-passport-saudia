@@ -31,6 +31,12 @@
 > from actor grants server-side (new `restricted_disclosure_access`
 > action) instead of client-supplied flags, with the contractor seal view
 > recording restricted entries pending reviewer evaluation.
+>
+> PR-8 is the PR-08 audit (ADR 13): splits enforce allocation⇔opening
+> coherence, single-parent and acyclic lineage (checked inside the write
+> transaction), merges become explicit reasoned links that close the
+> merged batch without rewriting history, and revision comparison flags
+> physical changes hiding under an administrative kind.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

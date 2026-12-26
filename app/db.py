@@ -681,10 +681,12 @@ from .schema_iter6 import ITER6_SCHEMA
 from .schema_pr05 import PR05_SCHEMA
 from .schema_pr06 import BATCH_QUANTITY_COLUMNS
 from .schema_pr07 import PR07_SCHEMA
+from .schema_pr08 import PR08_SCHEMA
 
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
 SCHEMA += PR07_SCHEMA
+SCHEMA += PR08_SCHEMA
 
 
 

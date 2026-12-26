@@ -22,6 +22,7 @@ from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
 from .http_pr07 import Pr07Handlers
+from .http_pr08 import Pr08Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -33,7 +34,7 @@ def dev_mode_enabled() -> bool:
     return os.environ.get("BATCH_PASSPORT_DEV_MODE", "") in {"1", "true", "True"}
 
 
-class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers):
+class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -163,6 +164,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers):
         r("POST", "/v1/batches/{batch_id}/splits", self.split_batch)
         r("GET", "/v1/batches/{batch_id}/splits",
             lambda a, p, q, b: (200, {"items": cases.list_splits(self.store, a, p["batch_id"])}))
+        r("POST", "/v1/batches/{batch_id}/merge", self.merge_batches)
         # PR-5 (PR-05 audit): verified-context resolution, related batches,
         # lineage and duplicate detection.
         r("POST", "/v1/projects/{project_id}/asset-resolution", self.resolve_asset)
@@ -313,7 +315,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers):
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-7",
+        return 200, {"status": "ok", "release": "pr-8",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -983,5 +985,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-7 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-8 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

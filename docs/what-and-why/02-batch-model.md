@@ -40,7 +40,9 @@ parent remainder.
   reservation runs inside `store.tx()` so it is atomic: total reserved must stay
   ≤ parent opening; a second allocation for the same child is rejected (reserved
   once); any allocation exceeding the remaining parent remainder is rejected
-  before any row is written.
+  before any row is written. *(Hardened in PR-8/ADR 13: allocation⇔child-opening
+  coherence, single split-parent, cycle refusal over the union lineage graph,
+  closed-batch refusal, and explicit reasoned `merge_batches` links.)*
 
 **Consequences / second-order.**
 - Sealed revisions are immutable (no UPDATE path), matching the PR-04 profile
