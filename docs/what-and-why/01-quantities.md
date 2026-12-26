@@ -20,8 +20,13 @@ substituting `120 KLD`; confirm `7 Oct 16:40 IST == 11:10 UTC`; and that a
 - `Decimal` canonical litres; volumetric units `L, kL, m³` (1 kL = 1 m³ = 1000 L).
 - Rate units `KLD, CMD` are **never** volumes: `is_rate` gates them; deriving a
   volume requires an explicit interval (`derive_volume_from_rate`), else refuse.
+  *(PR-6/ADR 11: per-unit daily factors — `MLD` is 1,000,000 L/day, not 1,000 —
+  exact Decimal-seconds arithmetic, and capture additionally requires a
+  recorded instrument `rate_basis`.)*
 - Indian grouping parsed permissively (`1,20,000`) and rendered back; malformed
   separators raise. Grouping is cosmetic only — numeric value is canonical.
+  *(Tightened in PR-6/ADR 11: comma form requires first group 1–2 digits,
+  middle groups exactly 2, last group exactly 3 — `12,00` is refused.)*
 - Time: instants carry an explicit offset; `ist_to_utc`/`utc_to_ist` use
   `Asia/Kolkata = UTC+05:30`; `local_reporting_day` answers the `00:10 IST`
   test without a UTC-midnight reset.

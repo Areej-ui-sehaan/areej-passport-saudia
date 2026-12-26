@@ -310,7 +310,7 @@ class Router(Iter6Handlers, Pr05Handlers):
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-5",
+        return 200, {"status": "ok", "release": "pr-6",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -738,12 +738,13 @@ class Router(Iter6Handlers, Pr05Handlers):
         return 200, cases.set_quantity(
             self.store, actor, revision_id=params["revision_id"],
             raw=body.get("raw") or body.get("requested_raw"),
-            unit=body.get("unit") or "L",
+            unit=body.get("unit"),
             precision=body.get("precision") or "",
             basis_of_estimate=body.get("basis_of_estimate") or "",
             state=body.get("state") or "measured",
             rate_unit=body.get("rate_unit"),
             rate_value=body.get("rate_value"),
+            rate_basis=body.get("rate_basis") or "",
             interval_start=body.get("proposed_interval_start") or body.get("interval_start"),
             interval_end=body.get("proposed_interval_end") or body.get("interval_end"),
             time_zone=body.get("time_zone") or "Asia/Kolkata",
@@ -977,5 +978,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-5 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-6 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

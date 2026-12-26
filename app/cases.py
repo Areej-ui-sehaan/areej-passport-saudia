@@ -13,14 +13,16 @@ Invariants:
 """
 from __future__ import annotations
 
+import re
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import auth, projects
 from .auth import Actor
 from .db import Store
 from .errors import validation, missing_basis, concealed_not_found
 from .quantities import (parse_volume, parse_decimal, parse_numeric_value,
-                         litres_to_str, is_rate_unit,
+                         litres_to_str, is_rate_unit, RATE_UNITS, VOLUME_UNITS,
                          derive_volume_from_rate, coerce_state)
 from .util import new_id, now_iso, parse_instant
 
@@ -422,11 +424,41 @@ def set_assets(store: Store, actor: Actor, *, revision_id, facility_id,
 
 
 # ------------------------------------------------------------- quantity (PR-06)
-def set_quantity(store: Store, actor: Actor, *, revision_id, raw=None, unit="L",
+_BARE_NUMBER = re.compile(r"^[0-9][0-9,]*(?:\.[0-9]+)?$")
+_FIXED_OFFSET = re.compile(r"^([+-])(\d{2}):(\d{2})$")
+
+
+def _validate_time_zone(value) -> str:
+    """PR-06: the time zone is a captured field, not free text (ADR 11).
+    Accepts IANA names (``Asia/Kolkata``, ``UTC``) and fixed ±HH:MM offsets."""
+    tz = _text(value) or "Asia/Kolkata"
+    try:
+        ZoneInfo(tz)
+        return tz
+    except (ZoneInfoNotFoundError, ValueError):
+        pass
+    m = _FIXED_OFFSET.match(tz)
+    if m and int(m.group(2)) <= 14 and int(m.group(3)) <= 59:
+        return tz
+    raise validation("time_zone is not a recognised IANA name or ±HH:MM offset.",
+                     code="INVALID_TIME_ZONE", time_zone=tz,
+                     example="Asia/Kolkata")
+
+
+def set_quantity(store: Store, actor: Actor, *, revision_id, raw=None, unit=None,
                  precision="", basis_of_estimate="", state="measured",
-                 rate_unit=None, rate_value=None, interval_start=None,
-                 interval_end=None, time_zone="Asia/Kolkata",
-                 measurement_source="") -> dict:
+                 rate_unit=None, rate_value=None, rate_basis="",
+                 interval_start=None, interval_end=None,
+                 time_zone="Asia/Kolkata", measurement_source="") -> dict:
+    """Capture a proposal quantity on a draft revision (PR-06, ADR 11).
+
+    Structural rules enforced at this boundary (drafts may still be
+    *incomplete* - positivity for a proposal is a check-stage rule):
+    raw and normalised values are both retained (including the submitted
+    unit); a rate derives a volume only with a complete ordered interval
+    and a recorded rate basis; state and value must cohere (``missing``
+    has no value, ``zero`` is 0 L, ``measured``/``estimated`` are positive).
+    """
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
@@ -434,57 +466,150 @@ def set_quantity(store: Store, actor: Actor, *, revision_id, raw=None, unit="L",
     batch = require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
     state = coerce_state(state)
-    litres = None
+    explicit_unit = _text(unit).upper() or None
+    if explicit_unit and explicit_unit not in VOLUME_UNITS \
+            and explicit_unit not in RATE_UNITS:
+        raise validation("unit is not a recognised volume or rate unit.",
+                         field="unit", allowed=sorted(VOLUME_UNITS | RATE_UNITS))
+    litres_dec = None
     raw_text = None
-    parsed_rate_value = None
+    rate_value_parsed = None
+    rate_unit_final = None
+    unit_used = None
+    raw_is_volume = False
     if raw is not None and str(raw).strip():
-        vol = parse_volume(str(raw))
-        raw_text = vol.raw
+        original = str(raw).strip()
+        parse_text = original
+        # Bare number + explicit unit: the number is expressed in that unit.
+        if explicit_unit and _BARE_NUMBER.match(original):
+            parse_text = f"{original} {explicit_unit}"
+        vol = parse_volume(parse_text)
+        raw_text = original
+        if explicit_unit and explicit_unit != vol.unit:
+            same_factor = (
+                explicit_unit in VOLUME_UNITS and vol.unit in VOLUME_UNITS
+                and VOLUME_UNITS[explicit_unit] == VOLUME_UNITS[vol.unit])
+            if not same_factor:
+                raise validation(
+                    "unit conflicts with the unit in the quantity text.",
+                    code="QUANTITY_UNIT_CONFLICT", unit=explicit_unit,
+                    raw=original)
+        unit_used = vol.unit
         if vol.is_rate:
-            # Keep the raw rate text; a volume is derived only below, and
-            # only with an explicit interval (PR-06/PR-35).
-            parsed_rate_value = vol.value
+            rate_value_parsed = vol.value
+            rate_unit_final = vol.unit
         else:
-            litres = litres_to_str(vol.litres)
-    rate = (rate_unit or "").upper() if rate_unit else None
-    if parsed_rate_value is not None and rate is None:
-        rate = vol.unit  # type: ignore[name-defined]
-    if rate_value is not None:
-        parsed_rate_value = parse_decimal(str(rate_value).replace(",", ""))
-        if raw_text is None:
-            raw_text = f"{rate_value} {rate}" if rate else str(rate_value)
-    i_start = parse_instant(interval_start, "proposed_interval_start") if interval_start else None
-    i_end = parse_instant(interval_end, "proposed_interval_end") if interval_end else None
-    if rate:
-        if not is_rate_unit(rate):
-            raise validation("rate_unit is not a recognised rate unit.",
-                             allowed=sorted({"KLD", "CMD", "KLPD", "MLD"}))
-        if parsed_rate_value is None:
-            raise missing_basis("rate value (raw or rate_value)")
-        if i_start and i_end:
-            litres = litres_to_str(derive_volume_from_rate(
-                parsed_rate_value, rate, i_start, i_end))
-        else:
-            # PR-06: reject an unqualified rate-vs-volume comparison.
+            raw_is_volume = True
+            litres_dec = vol.litres
+    # Separate rate fields must agree with any rate stated in raw text, and
+    # must never accompany a volume raw (previously silently ignored).
+    rate_unit_param = _text(rate_unit).upper() or None
+    if rate_unit_param and not is_rate_unit(rate_unit_param):
+        raise validation("rate_unit is not a recognised rate unit.",
+                         allowed=sorted(RATE_UNITS))
+    if explicit_unit and is_rate_unit(explicit_unit) and raw_text is None \
+            and rate_unit_param is None:
+        rate_unit_param = explicit_unit
+    if rate_value_parsed is None and rate_value is not None:
+        if raw_is_volume:
+            raise validation(
+                "rate_value cannot accompany a volume quantity.",
+                code="QUANTITY_FORM_CONFLICT")
+        rate_value_parsed = parse_decimal(_text(rate_value))
+        if rate_value_parsed < 0:
+            raise validation("A rate value cannot be negative.",
+                             code="NEGATIVE_QUANTITY", field="rate_value")
+        if rate_value_parsed is not None and raw_text is None:
+            raw_text = f"{_text(rate_value)} {rate_unit_param}" \
+                if rate_unit_param else _text(rate_value)
+    elif rate_value_parsed is not None and rate_value is not None:
+        supplied = parse_decimal(_text(rate_value))
+        if supplied < 0:
+            raise validation("A rate value cannot be negative.",
+                             code="NEGATIVE_QUANTITY", field="rate_value")
+        if supplied != rate_value_parsed:
+            raise validation(
+                "rate_value conflicts with the rate in the quantity text.",
+                code="RATE_VALUE_CONFLICT", rate_value=_text(rate_value))
+    if raw_is_volume and rate_unit_param:
+        raise validation("rate_unit cannot accompany a volume quantity.",
+                         code="QUANTITY_FORM_CONFLICT")
+    if rate_unit_param and rate_unit_final and rate_unit_param != rate_unit_final:
+        raise validation("rate_unit conflicts with the rate in the quantity text.",
+                         code="RATE_VALUE_CONFLICT", rate_unit=rate_unit_param)
+    rate_unit_final = rate_unit_final or rate_unit_param
+    if rate_value_parsed is not None and rate_unit_final is None:
+        raise missing_basis("rate_unit")
+    if rate_unit_final and rate_value_parsed is None:
+        raise missing_basis("rate value (raw or rate_value)")
+    # Proposed window: both bounds or neither, end strictly after start;
+    # original bound texts (with their offsets) are retained verbatim.
+    start_raw = _text(interval_start) or None
+    end_raw = _text(interval_end) or None
+    if bool(start_raw) != bool(end_raw):
+        raise missing_basis("proposed_interval_end" if start_raw
+                            else "proposed_interval_start")
+    i_start = parse_instant(start_raw, "proposed_interval_start") if start_raw else None
+    i_end = parse_instant(end_raw, "proposed_interval_end") if end_raw else None
+    if i_start and i_end and i_end <= i_start:
+        raise validation("proposed_interval_end must follow proposed_interval_start.",
+                         code="PROPOSED_INTERVAL_INVALID",
+                         missing_field="proposed_interval")
+    precision_text = _text(precision)
+    if precision_text:
+        pv = parse_volume(precision_text)
+        if pv.is_rate or pv.litres is None or pv.litres <= 0:
+            raise validation("precision must be a positive volume.",
+                             code="INVALID_PRECISION", precision=precision_text)
+    tz_used = _validate_time_zone(time_zone)
+    if rate_value_parsed is not None:
+        # PR-06/PR-35: no unqualified rate comparison - a complete interval
+        # AND a confirmed instrument rate basis are both required (ADR 11).
+        if not (i_start and i_end):
             raise validation(
                 "A rate requires an explicit proposed interval before it can be "
                 "compared to a batch volume.", missing_field="proposed_interval")
+        if not _text(rate_basis):
+            raise missing_basis("rate_basis")
+        litres_dec = derive_volume_from_rate(rate_value_parsed, rate_unit_final,
+                                             i_start, i_end)
+        unit_used = rate_unit_final
+    if unit_used is None:
+        unit_used = explicit_unit or "L"
+    # State/value coherence: downstream checks key off state, so an
+    # incoherent row would adjudicate wrongly (ADR 11).
+    incoherent = (
+        (state == "missing" and litres_dec is not None)
+        or (state == "zero" and litres_dec != Decimal(0))
+        or (state in {"measured", "estimated"}
+            and (litres_dec is None or litres_dec <= 0)))
+    if incoherent:
+        raise validation(
+            "Quantity state does not cohere with its value: missing has no "
+            "value, zero is 0 L, measured/estimated are positive.",
+            code="INCONSISTENT_QUANTITY_STATE", state=state,
+            litres=litres_to_str(litres_dec))
+    litres = litres_to_str(litres_dec)
     with store.tx() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO batch_quantities(revision_id,requested_raw,"
             "requested_litres,unit,precision,basis_of_estimate,state,rate_unit,"
-            "proposed_interval_start,proposed_interval_end,time_zone,measurement_source) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (revision_id, raw_text, litres, (unit or "L").upper(), precision or "",
-             basis_of_estimate or "", state, rate,
+            "rate_value,rate_basis,proposed_interval_start,proposed_interval_end,"
+            "proposed_interval_start_raw,proposed_interval_end_raw,time_zone,"
+            "measurement_source) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (revision_id, raw_text, litres, unit_used, precision_text,
+             _text(basis_of_estimate), state, rate_unit_final,
+             litres_to_str(rate_value_parsed), _text(rate_basis),
              i_start.isoformat().replace("+00:00", "Z") if i_start else None,
              i_end.isoformat().replace("+00:00", "Z") if i_end else None,
-             time_zone or "Asia/Kolkata", measurement_source or ""))
+             start_raw, end_raw, tz_used, _text(measurement_source)))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="BATCH_QUANTITY_SET", entity_type="batch_revision",
                            entity_id=revision_id,
-                           payload={"litres": litres, "state": state})
+                           payload={"litres": litres, "state": state,
+                                    "unit": unit_used})
     return get_revision(store, actor, revision_id)
 
 
