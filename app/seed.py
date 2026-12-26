@@ -107,7 +107,8 @@ def seed_demo(store: Store) -> dict:
          ["search", "assessment_run", "instrument_record", "checks_run",
           "review_assign", "review_question", "decision_record", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse", "policy_approve",
-          "hold_report", "hold_confirm", "escalation_record", "execution_report",
+          "restricted_disclosure_access", "hold_report", "hold_confirm",
+          "escalation_record", "execution_report",
           "closeout_run", "followup_admin", "followup_assign", "followup_report",
           "dispute_open", "dispute_review"]),
         (MEERA, "utility_decision_officer",
@@ -115,14 +116,16 @@ def seed_demo(store: Store) -> dict:
           "checks_run", "exception_record", "review_assign", "review_question",
           "decision_record", "decision_verify", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse",
-          "policy_approve", "native_evidence_record", "native_evidence_verify",
+          "policy_approve", "restricted_disclosure_access",
+          "native_evidence_record", "native_evidence_verify",
           "hold_report", "hold_programme", "hold_confirm", "hold_broaden",
           "hold_release", "escalation_record", "execution_report", "closeout_run",
           "closeout_exception", "followup_admin", "followup_assign",
           "followup_report", "dispute_open", "dispute_review"]),
         (KABIR, "records_officer",
          ["search", "export_metadata", "evidence_verify", "checks_run",
-          "decision_verify", "policy_approve", "native_evidence_record",
+          "decision_verify", "policy_approve", "restricted_disclosure_access",
+          "native_evidence_record",
           "native_evidence_verify", "hold_report", "hold_confirm", "hold_release",
           "escalation_record", "execution_report", "closeout_run",
           "followup_admin", "followup_assign", "followup_report", "dispute_open",
@@ -197,6 +200,14 @@ def seed_demo(store: Store) -> dict:
         assets=[{"asset_type": "TANK", "external_id": "T-9"},
                 {"asset_type": "POINT", "external_id": "P-2"},
                 {"asset_type": "VALVE", "external_id": "V-9"}])
+    # PRD §20 08:00: the declared additive register links a supplier document.
+    cases.add_declaration(
+        store, preparer, revision_id=batch["revisions"][0]["id"],
+        additive_name="Commissioning inhibitor (fictional)",
+        product_id="INH-DEMO-1", supplier="ChemCo demo (fictional)",
+        sds_version="SDS-DEMO-3", reported_amount="5 L",
+        source="Supplier document (fictional)",
+        completeness_assertion="Complete additive register for the loop (fictional)")
     route1 = transport.create_consignment(
         store, preparer, batch_id=batch["id"], dispatch_ref="D-NET-1 (fictional)",
         declared_litres_raw="4.5 kL", movement_basis="Industrial network P-2 (fictional)")

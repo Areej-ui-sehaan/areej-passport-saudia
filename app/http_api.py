@@ -21,6 +21,7 @@ from . import (actuals, auth, authority, cases, custody, disputes, evidence,
 from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
+from .http_pr07 import Pr07Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -32,7 +33,7 @@ def dev_mode_enabled() -> bool:
     return os.environ.get("BATCH_PASSPORT_DEV_MODE", "") in {"1", "true", "True"}
 
 
-class Router(Iter6Handlers, Pr05Handlers):
+class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -157,6 +158,8 @@ class Router(Iter6Handlers, Pr05Handlers):
         r("POST", "/v1/revisions/{revision_id}/declarations", self.add_declaration)
         r("GET", "/v1/revisions/{revision_id}/declaration-completeness",
             self.declaration_completeness)
+        r("POST", "/v1/revisions/{revision_id}/declaration-assertion",
+            self.set_declaration_assertion)
         r("POST", "/v1/batches/{batch_id}/splits", self.split_batch)
         r("GET", "/v1/batches/{batch_id}/splits",
             lambda a, p, q, b: (200, {"items": cases.list_splits(self.store, a, p["batch_id"])}))
@@ -310,7 +313,7 @@ class Router(Iter6Handlers, Pr05Handlers):
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-6",
+        return 200, {"status": "ok", "release": "pr-7",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -550,9 +553,9 @@ class Router(Iter6Handlers, Pr05Handlers):
             checklist=body.get("checklist") or "contractor",
             event_class=body.get("event_class"),
             route=body.get("route"),
-            policy_key=body.get("policy_key"),
-            reviewer_can_access_restricted=bool(
-                body.get("reviewer_can_access_restricted", False)))
+            policy_key=body.get("policy_key"))
+            # PR-07 (ADR 12): no client-supplied restricted-access flag;
+            # run_checks derives it from the actor's grants server-side.
 
     def list_checks(self, actor, params, query, body):
         items = policies.list_runs(self.store, actor, params["revision_id"],
@@ -765,8 +768,10 @@ class Router(Iter6Handlers, Pr05Handlers):
 
     def declaration_completeness(self, actor, params, query, body):
         cases.get_revision(self.store, actor, params["revision_id"])  # access gate
-        allowed = str(query.get("reviewer_can_access_restricted") or "").lower() \
-            in {"1", "true", "yes"}
+        # PR-07 (ADR 12): restricted access is derived server-side from the
+        # actor's grants - a client-supplied flag is never honoured.
+        allowed = cases.actor_can_access_restricted(
+            self.store, actor, params["revision_id"])
         return 200, cases.declaration_completeness(
             self.store, params["revision_id"],
             reviewer_can_access_restricted=allowed)
@@ -978,5 +983,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-6 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-7 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

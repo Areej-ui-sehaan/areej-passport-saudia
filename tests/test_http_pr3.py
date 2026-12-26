@@ -52,6 +52,11 @@ class TestPr3Http(HttpFixture):
             "raw": "12 kL", "state": "measured",
             "measurement_source": "Tank gauge (fictional)"}, token=preparer)
         self.assertEqual(status, 200)
+        # PR-07 (ADR 12): explicit declaration of none before sealing.
+        status, _ = self.call(
+            "POST", f"/v1/revisions/{rev}/declaration-assertion",
+            {"assertion": "none"}, token=preparer)
+        self.assertEqual(status, 200)
         status, sub = self.call("POST", f"/v1/revisions/{rev}/seal", {
             "destination": "Utility review desk (fictional)"}, token=preparer)
         self.assertEqual(status, 201, sub)

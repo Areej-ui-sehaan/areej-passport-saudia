@@ -30,6 +30,10 @@ class SubmissionFixture(unittest.TestCase):
         cases.set_quantity(self.store, self.preparer, revision_id=self.rev,
                            raw="12 kL", state="measured",
                            measurement_source="Tank gauge (fictional)")
+        # PR-07 (ADR 12): a complete packet now says so explicitly - an
+        # empty declaration list needs a declaration of none to seal.
+        cases.set_declaration_assertion(self.store, self.preparer,
+                                        revision_id=self.rev, assertion="none")
 
     def seal(self):
         return submissions.seal_revision(
