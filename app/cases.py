@@ -43,6 +43,14 @@ def require_batch_access(store: Store, actor, batch_id) -> dict:
     return batch
 
 
+
+def require_unsealed(rev) -> None:
+    """PR-13: a sealed revision is immutable; corrections are successors."""
+    if rev and rev.get("sealed_at"):
+        raise validation("This revision is sealed and cannot be changed; "
+                         "create a successor revision instead.",
+                         code="REVISION_SEALED", revision_id=rev.get("id"))
+
 # ------------------------------------------------------------- batch + rev
 def create_batch(store: Store, actor: Actor, *, project_id, opening_litres_raw=None,
                  opening_state="unknown", event_purpose="", responsible_person_id=None,
@@ -151,6 +159,7 @@ def set_assets(store: Store, actor: Actor, *, revision_id, facility_id,
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
+    require_unsealed(dict(rev))
     batch = require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
     for a in assets or []:
@@ -205,6 +214,7 @@ def set_quantity(store: Store, actor: Actor, *, revision_id, raw=None, unit="L",
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
+    require_unsealed(dict(rev))
     batch = require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "batch_save", project_id=batch["project_id"])
     state = coerce_state(state)
@@ -271,6 +281,7 @@ def add_declaration(store: Store, actor: Actor, *, revision_id, additive_name,
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (revision_id,))
     if not rev:
         raise concealed_not_found()
+    require_unsealed(dict(rev))
     batch = require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "declaration_record",
                       project_id=batch["project_id"])

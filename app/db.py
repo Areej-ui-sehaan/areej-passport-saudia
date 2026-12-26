@@ -436,6 +436,244 @@ CREATE TABLE IF NOT EXISTS waste_documents (
     reference TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+-- ---------------------------------------------------------------------------
+-- PR-3 iteration (Iteration 5): immutable inputs — policy/checks (PR-11/12),
+-- submission packet/seal/tracking (PR-13), review (PR-14), signing
+-- challenges/signatures (PR-15), decisions (PR-16), native signed evidence
+-- (PR-38).  Audit journal shape reused unchanged.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS policy_versions (
+    id TEXT PRIMARY KEY,
+    policy_key TEXT NOT NULL,
+    version_no INTEGER NOT NULL,
+    owner_org_id TEXT NOT NULL,
+    owner_person_id TEXT NOT NULL,
+    jurisdiction TEXT NOT NULL DEFAULT '',
+    instrument_ref TEXT NOT NULL DEFAULT '',
+    event_class TEXT NOT NULL DEFAULT '',
+    units_basis TEXT NOT NULL DEFAULT '',
+    time_basis TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    effective_from TEXT,
+    effective_to TEXT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft','pending_approval','active','superseded')),
+    delegation_ref TEXT NOT NULL DEFAULT '',
+    change_reason TEXT NOT NULL DEFAULT '',
+    created_by_person TEXT NOT NULL,
+    approved_by_person TEXT,
+    approved_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(policy_key, version_no)
+);
+
+CREATE TABLE IF NOT EXISTS policy_rules (
+    id TEXT PRIMARY KEY,
+    policy_version_id TEXT NOT NULL REFERENCES policy_versions(id),
+    rule_code TEXT NOT NULL,
+    clause_ref TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL DEFAULT 'SUBMISSION'
+        CHECK (stage IN ('SUBMISSION','COVERAGE','CLOSEOUT')),
+    checklist TEXT NOT NULL DEFAULT 'shared'
+        CHECK (checklist IN ('contractor','utility','shared')),
+    severity TEXT NOT NULL DEFAULT 'mandatory'
+        CHECK (severity IN ('mandatory','prohibition','advisory')),
+    evaluator_kind TEXT NOT NULL,
+    required_evidence TEXT NOT NULL DEFAULT '',
+    reason_text TEXT NOT NULL DEFAULT '',
+    resolver TEXT NOT NULL DEFAULT '',
+    params_json TEXT NOT NULL DEFAULT '{}',
+    test_cases_json TEXT NOT NULL DEFAULT '[]',
+    UNIQUE(policy_version_id, rule_code)
+);
+
+CREATE TABLE IF NOT EXISTS check_runs (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    policy_version_id TEXT,
+    policy_key TEXT NOT NULL DEFAULT '',
+    stage TEXT NOT NULL,
+    checklist TEXT NOT NULL DEFAULT 'shared',
+    event_class TEXT NOT NULL DEFAULT '',
+    route TEXT NOT NULL DEFAULT '',
+    input_digest TEXT NOT NULL,
+    evaluator_version TEXT NOT NULL DEFAULT 'checks-v1',
+    status TEXT NOT NULL,
+    results_json TEXT NOT NULL DEFAULT '[]',
+    blockers_json TEXT NOT NULL DEFAULT '[]',
+    run_by_person TEXT NOT NULL,
+    run_by_org TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS check_exceptions (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    rule_code TEXT NOT NULL,
+    authorised_by_person TEXT NOT NULL,
+    authorised_by_org TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    basis_ref TEXT NOT NULL DEFAULT '',
+    expires_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL UNIQUE REFERENCES batch_revisions(id),
+    batch_id TEXT NOT NULL REFERENCES batches(id),
+    project_id TEXT NOT NULL,
+    policy_version_id TEXT,
+    check_run_id TEXT,
+    destination TEXT NOT NULL DEFAULT '',
+    declared_omissions_json TEXT NOT NULL DEFAULT '[]',
+    unresolved_advisory_json TEXT NOT NULL DEFAULT '[]',
+    attestation_text TEXT NOT NULL DEFAULT '',
+    manifest_json TEXT NOT NULL,
+    manifest_digest TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'sealed'
+        CHECK (status IN ('sealed','dispatched','closed')),
+    dispatch_status TEXT NOT NULL DEFAULT 'not_dispatched',
+    dispatch_ref TEXT,
+    dispatched_at TEXT,
+    dispatched_by_person TEXT,
+    reviewer_receipt_status TEXT NOT NULL DEFAULT 'pending',
+    reviewer_receipt_ref TEXT,
+    reviewer_receipt_at TEXT,
+    official_receipt_status TEXT NOT NULL DEFAULT 'pending',
+    official_receipt_ref TEXT,
+    official_receipt_at TEXT,
+    sealed_by_person TEXT NOT NULL,
+    sealed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    assignee_person_id TEXT NOT NULL,
+    assignee_org_id TEXT,
+    status TEXT NOT NULL DEFAULT 'assigned'
+        CHECK (status IN ('assigned','in_review','changes_requested','completed')),
+    assigned_by_person TEXT NOT NULL,
+    due_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_questions (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id),
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    category TEXT NOT NULL CHECK (category IN ('missing_evidence','substantive_objection')),
+    field_ref TEXT NOT NULL DEFAULT '',
+    clause_ref TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    next_owner_person_id TEXT,
+    next_owner_org_id TEXT,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved')),
+    resolution_text TEXT NOT NULL DEFAULT '',
+    resolution_evidence_ref TEXT NOT NULL DEFAULT '',
+    resolved_by_person TEXT,
+    resolved_at TEXT,
+    created_by_person TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signing_challenges (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    submission_id TEXT,
+    manifest_digest TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    role_ref TEXT NOT NULL DEFAULT '',
+    statement TEXT NOT NULL DEFAULT '',
+    delegation_ref TEXT NOT NULL DEFAULT '',
+    packet_context_json TEXT NOT NULL DEFAULT '{}',
+    actor_person_id TEXT NOT NULL,
+    actor_org_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','consumed','refused','expired','stale')),
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signatures (
+    id TEXT PRIMARY KEY,
+    challenge_id TEXT,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    submission_id TEXT,
+    manifest_digest TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT 'signed' CHECK (outcome IN ('signed','refused')),
+    signer_person_id TEXT NOT NULL,
+    signer_org_id TEXT NOT NULL,
+    role_ref TEXT NOT NULL DEFAULT '',
+    delegation_ref TEXT NOT NULL DEFAULT '',
+    statement TEXT NOT NULL DEFAULT '',
+    provider_name TEXT NOT NULL DEFAULT '',
+    provider_proof_ref TEXT NOT NULL DEFAULT '',
+    proof_digest TEXT NOT NULL DEFAULT '',
+    refusal_reason TEXT NOT NULL DEFAULT '',
+    signed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY,
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    submission_id TEXT,
+    intent TEXT NOT NULL CHECK (intent IN
+        ('RECEIPT','REQUEST_CHANGES','REFUSAL','TREATMENT_RETEST','DIVERSION',
+         'EXTERNAL_AUTHORISATION')),
+    is_authorisation INTEGER NOT NULL DEFAULT 0,
+    issuer_org_id TEXT NOT NULL,
+    issuer_person_id TEXT,
+    issuer_ref TEXT NOT NULL DEFAULT '',
+    recorder_person_id TEXT NOT NULL,
+    recorder_org_id TEXT NOT NULL,
+    external_ref TEXT NOT NULL DEFAULT '',
+    point_ref TEXT NOT NULL DEFAULT '',
+    quantity_basis TEXT NOT NULL DEFAULT '',
+    effective_from TEXT,
+    effective_to TEXT,
+    conditions_json TEXT NOT NULL DEFAULT '[]',
+    verification_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (verification_status IN ('pending','verified','rejected')),
+    verified_by_person TEXT,
+    verified_at TEXT,
+    reliance_status TEXT NOT NULL DEFAULT 'recorded_only',
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signed_artefacts (
+    id TEXT PRIMARY KEY,
+    artefact_kind TEXT NOT NULL CHECK (artefact_kind IN
+        ('NATIVE_SIGNED_DOCUMENT','PROVIDER_PROOF','REGULATOR_ISSUED_DOCUMENT',
+         'PARTY_ATTESTATION')),
+    issuer_org_id TEXT NOT NULL,
+    issuer_ref TEXT NOT NULL DEFAULT '',
+    recorder_person_id TEXT NOT NULL,
+    recorder_org_id TEXT NOT NULL,
+    evidence_file_id TEXT,
+    signature_id TEXT,
+    raw_digest TEXT NOT NULL,
+    media_type TEXT NOT NULL DEFAULT '',
+    file_length INTEGER NOT NULL DEFAULT 0,
+    provider_ref TEXT NOT NULL DEFAULT '',
+    certificate_chain_digest TEXT NOT NULL DEFAULT '',
+    validation_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (validation_status IN ('pending','verified','rejected')),
+    validated_by_person TEXT,
+    validated_at TEXT,
+    device_facts TEXT NOT NULL DEFAULT 'unknown',
+    batch_revision_id TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 """
 
 

@@ -94,6 +94,7 @@ def record_evidence_file(store: Store, actor: Actor, *, issuer, report_id,
                        (batch_revision_id,))
         if not rev:
             raise concealed_not_found()
+        cases.require_unsealed(dict(rev))
         batch = cases.require_batch_access(store, actor, rev["batch_id"])
         project_id = batch["project_id"]
     auth.check_action(store, actor, "evidence_record", project_id=project_id)

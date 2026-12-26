@@ -53,6 +53,7 @@ def create_sample(store: Store, actor: Actor, *, batch_revision_id,
                   location_ref="", source_time=None, custodian="",
                   seal_ref=None, final_disposition="") -> dict:
     rev = _revision_or_404(store, batch_revision_id)
+    cases.require_unsealed(rev)
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
     auth.check_action(store, actor, "custody_record",
                       project_id=batch["project_id"])

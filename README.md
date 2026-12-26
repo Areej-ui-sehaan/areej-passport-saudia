@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 70 automated tests (31 PR-1 + 39 PR-2)
+python3 -m unittest discover -s tests -v          # 94 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -36,6 +36,15 @@ All seeded data is the fictional `IN-MH-TTC-DEMO` Maharashtra fixture. Later ite
 
 ```bash
 python3 -m unittest discover -s tests -v          # 70 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 3: Immutable inputs
+
+[docs/pr-3.md](docs/pr-3.md) describes the third iteration (Delivery Plan §12 Iteration 5): versioned policies with independent approval and immutable check runs (PR-11/12), submission packet/sealing/dispatch/receipt tracking (PR-13), review questions (PR-14), single-use signing challenges with stale-tab rejection (PR-15), typed decisions (PR-16), and native-signed-evidence distinctions with a section-63 support inventory (PR-38/A19). ADRs 05–07 live in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 94 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 

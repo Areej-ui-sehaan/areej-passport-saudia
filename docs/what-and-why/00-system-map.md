@@ -1,5 +1,12 @@
 # PR-2 system map — Iteration 4 (cases, evidence, transport)
 
+> PR-3 additions (Iteration 5, immutable inputs) are recorded in ADR 05–07:
+> `policies.py` (PR-11/12) gates `submissions.py` (PR-13 sealing/tracking),
+> which freezes the manifest `signing.py` binds challenges to (PR-15), with
+> `reviews.py` (PR-14) and typed `decisions` (PR-16) beside it, and
+> `native_evidence.py` (PR-38) keeping external artefact kinds distinct.
+> Sealed revisions are immutable in `cases.py`/`custody.py`/`evidence.py`.
+
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
 PR-35 → PR-37**. It builds directly on the PR-1 identity/authority slice
