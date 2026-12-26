@@ -37,6 +37,12 @@
 > transaction), merges become explicit reasoned links that close the
 > merged batch without rewriting history, and revision comparison flags
 > physical changes hiding under an administrative kind.
+>
+> PR-9 is the PR-09 audit (ADR 14): custody receipts bind to the offer's
+> named recipient with server-derived sender/recorder identities and no
+> self-acceptance, receipts are terminal (denied/broken carry a reason and
+> dispute the sample), completeness follows the latest handoff, and sealed
+> revisions refuse custody mutations.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
