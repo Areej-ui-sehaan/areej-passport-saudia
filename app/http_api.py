@@ -24,6 +24,7 @@ from .http_pr05 import Pr05Handlers
 from .http_pr07 import Pr07Handlers
 from .http_pr08 import Pr08Handlers
 from .http_pr09 import Pr09Handlers
+from .http_pr10 import Pr10Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -36,7 +37,7 @@ def dev_mode_enabled() -> bool:
 
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
-             Pr09Handlers):
+             Pr09Handlers, Pr10Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -194,6 +195,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/evidence-files/{evidence_id}",
             lambda a, p, q, b: (200, evidence.get_evidence_file(self.store, a, p["evidence_id"])))
         r("POST", "/v1/evidence-files/{evidence_id}/scan-status", self.set_scan_status)
+        r("POST", "/v1/evidence-files/{evidence_id}/review-status", self.set_review_status)
         r("GET", "/v1/evidence-files/{evidence_id}/diff", self.diff_evidence)
         r("POST", "/v1/lab-certificates", self.record_lab_certificate)
         r("GET", "/v1/lab-certificates/{certificate_id}",
@@ -319,7 +321,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-9",
+        return 200, {"status": "ok", "release": "pr-10",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -838,8 +840,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             raw_digest=body.get("raw_digest"),
             raw_content=body.get("raw_content"),
             media_type=body.get("media_type") or "",
-            review_status=body.get("review_status") or "pending",
-            scan_status=body.get("scan_status") or "quarantined",
+            file_length=body.get("file_length"),
             batch_revision_id=body.get("batch_revision_id"),
             supersedes_id=body.get("supersedes_id"),
             immutable_version=body.get("immutable_version"))
@@ -991,5 +992,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-9 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-10 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

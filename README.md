@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 211 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9)
+python3 -m unittest discover -s tests -v          # 232 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -89,7 +89,7 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 [docs/pr-8.md](docs/pr-8.md) describes the PR-08 audit pass over the PR-2 lineage slice: split coherence (allocation equals recorded child opening, no self-splits, one split-parent per child, no lineage cycles, no closed-batch splits — all checked inside the write transaction), explicit reasoned merge links that close the merged batch without rewriting history, and revision comparison that flags physical changes hiding under an administrative kind. ADR 13 lives in [docs/what-and-why/](docs/what-and-why/).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 211 automated tests
+python3 -m unittest discover -s tests -v          # 232 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -99,6 +99,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 211 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 10: Evidence audit (PR-10)
+
+[docs/pr-10.md](docs/pr-10.md) describes the PR-10 audit pass over the PR-2 evidence slice: imports always land quarantined/pending (no self-clearing), the computed byte digest is authoritative, correction chains are same-report and single-superseder, scan transitions are monotonic, a human review acceptance gates rule use alongside scan clearance and the in-scope official reference, superseded versions satisfy nothing, and a superseding correction flags decisions taken on the old version — downgrading their reliance until an independent two-step re-verification. ADR 15 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 232 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
