@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 274 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13)
+python3 -m unittest discover -s tests -v          # 291 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -135,6 +135,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 274 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 14: Review audit (PR-14)
+
+[docs/pr-14.md](docs/pr-14.md) describes the PR-14 audit pass over the PR-3 review slice: assignees must resolve to real people independent of the preparer (no self-review), one active review per revision with idempotent assignment retry, only the named assignee raises item-level questions, every question carries its single field, source clause and named next owner (missing evidence vs substantive objection preserved for the preparer view), completed reviews are terminal, and resolution is identity-bound — the asker can never resolve their own question and only the named next owner can. ADR 19 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 291 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 

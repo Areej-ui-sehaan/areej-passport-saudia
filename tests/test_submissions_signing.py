@@ -103,8 +103,12 @@ class TestSubmission(SubmissionFixture):
 
 class TestReview(SubmissionFixture):
     def test_question_categories_resolution_and_preparer_view(self):
-        review = reviews.assign_review(self.store, self.reviewer, revision_id=self.rev,
-                                       assignee_person_id=ASHA)
+        # PR-14 audit (ADR 19): the assignee is the reviewer conducting
+        # the review; the preparer responds as named next owner.  This
+        # supersedes the PR-3 shape (preparer as assignee, reviewer
+        # asking) which the audit proved unbound.
+        review = reviews.assign_review(self.store, self.admin, revision_id=self.rev,
+                                       assignee_person_id=ROHAN)
         with self.assertRaises(ApiError):
             reviews.add_question(self.store, self.reviewer, review_id=review["id"],
                                  category="general", message="?")

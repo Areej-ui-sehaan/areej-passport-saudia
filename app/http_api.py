@@ -321,7 +321,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-13",
+        return 200, {"status": "ok", "release": "pr-14",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -616,14 +616,15 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # --------------------------------------------------- PR-14 reviews --
     def assign_review(self, actor, params, query, body):
-        return 201, reviews.assign_review(
+        out = reviews.assign_review(
             self.store, actor, revision_id=params["revision_id"],
             assignee_person_id=body.get("assignee_person_id"),
             assignee_org_id=body.get("assignee_org_id"),
             due_at=body.get("due_at"))
+        return (200 if out.get("duplicate") else 201), out
 
     def add_question(self, actor, params, query, body):
-        return 201, reviews.add_question(
+        out = reviews.add_question(
             self.store, actor, review_id=params["review_id"],
             category=body.get("category") or "",
             message=body.get("message") or "",
@@ -631,6 +632,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             clause_ref=body.get("clause_ref") or "",
             next_owner_person_id=body.get("next_owner_person_id"),
             next_owner_org_id=body.get("next_owner_org_id"))
+        return (200 if out.get("duplicate") else 201), out
 
     def resolve_question(self, actor, params, query, body):
         return 200, reviews.resolve_question(
@@ -992,5 +994,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-13 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-14 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()
