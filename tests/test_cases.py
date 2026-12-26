@@ -105,10 +105,15 @@ class TestQuantityCapture(CaseFixture):
                                raw="120 KLD")
         out = cases.set_quantity(
             self.store, self.preparer, revision_id=rev, raw="120 KLD",
+            # PR-06 audit (ADR 11): deriving from a rate also requires the
+            # recorded instrument rate basis, retained on the row.
+            rate_basis="daily meter basis (fictional)",
             interval_start="2026-10-07T00:00:00+05:30",
             interval_end="2026-10-08T00:00:00+05:30")
         self.assertEqual(out["quantity"]["requested_litres"], "120000")
         self.assertEqual(out["quantity"]["rate_unit"], "KLD")
+        self.assertEqual(out["quantity"]["rate_value"], "120")
+        self.assertEqual(out["quantity"]["unit"], "KLD")
 
 
 class TestDeclarations(CaseFixture):

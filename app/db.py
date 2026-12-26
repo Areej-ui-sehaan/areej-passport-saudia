@@ -679,6 +679,7 @@ CREATE TABLE IF NOT EXISTS signed_artefacts (
 
 from .schema_iter6 import ITER6_SCHEMA
 from .schema_pr05 import PR05_SCHEMA
+from .schema_pr06 import BATCH_QUANTITY_COLUMNS
 
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
@@ -699,6 +700,17 @@ class Store:
         if path != ":memory:":
             self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
+        self.conn.commit()
+        self._ensure_columns("batch_quantities", BATCH_QUANTITY_COLUMNS)
+
+    def _ensure_columns(self, table, columns):
+        """Additive, idempotent column migration (ADR 11).  ``table`` and
+        column names/DDLs are internal constants from schema modules -
+        never user input - so formatting them into DDL is safe here."""
+        existing = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+        for name, ddl in columns.items():
+            if name not in existing:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
         self.conn.commit()
 
     @contextmanager

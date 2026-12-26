@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 142 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5)
+python3 -m unittest discover -s tests -v          # 161 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -63,6 +63,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 142 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 6: Quantity capture audit (PR-06)
+
+[docs/pr-6.md](docs/pr-6.md) describes the PR-06 audit pass over the PR-2 quantity slice: per-unit rate factors (MLD is a megalitre/day, not a kilolitre/day — the old derivation was wrong by 1000×), exact Decimal rate derivation, canonical Indian grouping, submitted-unit retention, coherent missing/zero/estimated/measured states, complete ordered proposed windows with originals retained, validated precision and time zone, and a recorded instrument rate basis required before any rate becomes a volume. ADR 11 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 161 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 

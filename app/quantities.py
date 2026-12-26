@@ -32,6 +32,14 @@ VOLUME_UNITS = {
 }
 # Daily-rate units.  Distinct from volume units on purpose.
 RATE_UNITS = {"KLD", "KLPD", "CMD", "MLD"}
+# Canonical litres represented by one unit-day of each rate.  MLD is a
+# *mega*litre per day: using the KLD factor for it understates volume by
+# 1000x (PR-06 audit, ADR 11).  Conversion of a rate to a volume still
+# requires a confirmed basis at the capture boundary (cases.set_quantity).
+RATE_LITRES_PER_DAY = {
+    "KLD": Decimal(1000), "KLPD": Decimal(1000), "CMD": Decimal(1000),
+    "MLD": Decimal(1000000),
+}
 VALID_STATES = {"missing", "zero", "estimated", "measured"}
 
 
@@ -51,8 +59,12 @@ def validate_indian_grouping(num: str) -> None:
     groups = int_part.split(",")
     if any(len(g) == 0 for g in groups):
         raise validation("Malformed number grouping.", field=num)
-    if len(groups[-1]) > 3:
-        raise validation("Malformed number grouping.", field=num)
+    # Canonical Indian grouping: first group 1-2 digits, every middle group
+    # exactly 2, last group exactly 3 ("12,00" and "120,00" are refused,
+    # never silently renumbered; PR-35).
+    if len(groups[-1]) != 3:
+        raise validation(
+            "Number grouping is not valid Indian grouping.", field=num)
     for i, g in enumerate(groups[:-1]):
         if i == 0:
             if len(g) > 2:
@@ -162,13 +174,20 @@ def derive_volume_from_rate(rate_value: Decimal, rate_unit: str,
     if not isinstance(interval_start, datetime) or not isinstance(interval_end, datetime):
         raise validation("Interval bounds must be instants.",
                           missing_field="proposed_interval")
-    hours = (interval_end - interval_start).total_seconds() / 3600.0
-    if hours <= 0:
+    if rate_value < 0:
+        # Defence in depth: the capture boundary refuses this too, but a
+        # negative daily rate can never derive a positive proposal volume.
+        raise validation("A rate value cannot be negative.",
+                         code="NEGATIVE_QUANTITY", field=rate_unit)
+    # Exact Decimal seconds - float hours drift on odd intervals (ADR 11).
+    delta = interval_end - interval_start
+    seconds = (Decimal(delta.days * 86400 + delta.seconds)
+               + Decimal(delta.microseconds) / Decimal(1000000))
+    if seconds <= 0:
         raise validation("Interval must be positive.",
                          missing_field="proposed_interval")
-    # KLD / CMD are per-day rates; convert days-of-interval to litres.
-    days = Decimal(str(hours)) / Decimal("24")
-    return (rate_value * days * Decimal(1000)).normalize()
+    per_day = RATE_LITRES_PER_DAY[rate_unit.upper()]
+    return (rate_value * seconds * per_day / Decimal(86400)).normalize()
 
 
 def parse_numeric_value(raw) -> Decimal:

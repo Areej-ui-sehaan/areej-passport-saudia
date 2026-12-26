@@ -32,6 +32,9 @@ class TestPr2Http(HttpFixture):
         self.assertEqual(status, 422, body)
         status, body = self.call("POST", f"/v1/revisions/{rev}/quantity", {
             "raw": "120 KLD",
+            # PR-06 audit (ADR 11): derivation also requires the recorded
+            # instrument rate basis.
+            "rate_basis": "daily meter basis (fictional)",
             "proposed_interval_start": "2026-10-07T00:00:00+05:30",
             "proposed_interval_end": "2026-10-08T00:00:00+05:30"}, token=preparer)
         self.assertEqual(status, 200, body)

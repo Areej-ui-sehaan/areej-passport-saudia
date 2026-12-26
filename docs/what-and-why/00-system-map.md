@@ -18,6 +18,12 @@
 > verified-context resolution (`cases.resolve_asset`), reasoned revisions
 > and related batches for material changes, observable prior lineage, and
 > duplicate-detection warnings with a logged distinctness basis.
+>
+> PR-6 is the PR-06 audit (ADR 11): the pure `quantities.py` parser gains
+> per-unit rate factors (MLD ≠ KLD), exact Decimal derivation and canonical
+> Indian grouping, while `cases.set_quantity` enforces unit retention,
+> state/value coherence, ordered windows with originals retained, validated
+> precision/time-zone, and a recorded rate basis for rate derivation.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
