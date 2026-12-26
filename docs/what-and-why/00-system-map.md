@@ -49,6 +49,13 @@
 > an in-scope official reference) gates rule use, superseded versions
 > satisfy nothing, and a superseding correction flags decisions taken on
 > the old version — downgrading their reliance until re-verification.
+>
+> PR-11 is the PR-11 audit (ADR 16): policy versioning fields (jurisdiction,
+> instrument, clause, required evidence, resolver) are required at draft
+> creation with typed evaluator params, future-effective activations keep
+> the incumbent active until the new interval starts, check runs retain
+> their full input snapshot, and approval explicitly requires MFA plus an
+> independent approver.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

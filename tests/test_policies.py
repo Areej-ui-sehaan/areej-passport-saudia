@@ -12,6 +12,7 @@ def rule(code, kind, stage="SUBMISSION", checklist="contractor",
     return {"rule_code": code, "evaluator_kind": kind, "stage": stage,
             "checklist": checklist, "severity": severity,
             "clause_ref": f"Test clause {code} (fictional)",
+            "required_evidence": "Stored facts (fictional)",
             "reason_text": f"{code} is required.", "resolver": "Preparer",
             "params": params or {},
             "test_cases": [{"name": "boundary", "expected_outcome": "satisfied"},
@@ -70,6 +71,7 @@ class TestPolicyLifecycle(PolicyFixture):
         draft = policies.create_policy_version(
             self.store, self.officer, policy_key="TEST-POL-1",
             jurisdiction="IN-MH (fictional)",
+            instrument_ref="Test instrument (fictional)",
             rules=[rule("QTY", "QUANTITY_PRESENT")])
         policies.submit_for_approval(self.store, self.officer, draft["id"])
         with self.assertRaises(ApiError) as ctx:

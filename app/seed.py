@@ -229,7 +229,9 @@ def seed_demo(store: Store) -> dict:
               params=None):
         return {"rule_code": code, "evaluator_kind": kind, "stage": stage,
                 "checklist": checklist, "severity": severity,
-                "clause_ref": clause, "reason_text": reason, "resolver": resolver,
+                "clause_ref": clause,
+                "required_evidence": f"Stored evidence for {code} (fictional)",
+                "reason_text": reason, "resolver": resolver,
                 "params": params or {},
                 "test_cases": [{"name": f"{code} boundary fixture (fictional)",
                                 "expected_outcome": "satisfied"},
