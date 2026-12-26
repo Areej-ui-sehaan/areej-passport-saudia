@@ -678,8 +678,10 @@ CREATE TABLE IF NOT EXISTS signed_artefacts (
 """
 
 from .schema_iter6 import ITER6_SCHEMA
+from .schema_pr05 import PR05_SCHEMA
 
 SCHEMA += ITER6_SCHEMA
+SCHEMA += PR05_SCHEMA
 
 
 

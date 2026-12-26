@@ -13,6 +13,11 @@
 > race, `actuals.py` (PR-20/21) records executions and immutable closeouts
 > over the transport ledger, and `followups.py`/`disputes.py` (PR-22/23)
 > keep missing reports "Unknown" and closed records disputable.
+>
+> PR-5 is the PR-05 audit (ADR 10): facility-scoped asset identity with
+> verified-context resolution (`cases.resolve_asset`), reasoned revisions
+> and related batches for material changes, observable prior lineage, and
+> duplicate-detection warnings with a logged distinctness basis.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
