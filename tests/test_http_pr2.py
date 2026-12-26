@@ -103,6 +103,11 @@ class TestPr2Http(HttpFixture):
             "POST", f"/v1/evidence-files/{v2['id']}/scan-status",
             {"scan_status": "cleared"}, token=admin)
         self.assertEqual(status, 200, cleared)
+        # ADR 15: human review acceptance is also required before use.
+        status, reviewed = self.call(
+            "POST", f"/v1/evidence-files/{v2['id']}/review-status",
+            {"review_status": "accepted"}, token=admin)
+        self.assertEqual(status, 200, reviewed)
         status, mt = self.call(
             "GET", f"/v1/evidence-files/{v2['id']}/mandatory-test"
                    "?required_matrix=WASTEWATER", token=preparer)

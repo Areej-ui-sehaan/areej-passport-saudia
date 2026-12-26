@@ -144,6 +144,8 @@ class TestEvidence(Pr2Fixture):
                                  certificate_id=cert["id"],
                                  matrix_reported="WASTEWATER")
         evidence.set_scan_status(self.store, self.verifier, ev["id"], "cleared")
+        # ADR 15: a rule may only use human-accepted evidence.
+        evidence.set_review_status(self.store, self.verifier, ev["id"], "accepted")
         self.assertTrue(evidence.mandatory_evidence_test(
             self.store, self.preparer, ev["id"],
             required_matrix="WASTEWATER")["satisfied"])
@@ -153,6 +155,7 @@ class TestEvidence(Pr2Fixture):
             self.store, self.preparer, issuer="LabCo (fictional)",
             report_id="RPT-9", raw_content=b"bare", batch_revision_id=self.rev)
         evidence.set_scan_status(self.store, self.verifier, bare["id"], "cleared")
+        evidence.set_review_status(self.store, self.verifier, bare["id"], "accepted")
         result = evidence.mandatory_evidence_test(
             self.store, self.preparer, bare["id"], required_matrix="WASTEWATER")
         self.assertFalse(result["satisfied"])

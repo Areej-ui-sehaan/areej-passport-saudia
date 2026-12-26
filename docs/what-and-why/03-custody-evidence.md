@@ -57,3 +57,13 @@ official reference.
 > PR-09 fields land (`storage_ref`, custodian transfer on receipt, a
 > post-receipt final-disposition transition). See
 > [`14-custody-receipt-binding.md`](14-custody-receipt-binding.md).
+>
+> **PR-10 audit amendment (ADR 15).** The PR-10 slice is hardened: imports
+> always land quarantined/pending (no self-clearing), a human review
+> transition gates rule use together with scan-clearance and the official
+> reference, superseded versions satisfy nothing, scan transitions are
+> monotonic, digests are computed-authoritative, correction chains are
+> single-superseder and same-report, and a superseding import flags
+> decisions taken on the old version — downgrading their reliance until an
+> independent re-verification. See
+> [`15-evidence-quarantine-review-and-decision-flagging.md`](15-evidence-quarantine-review-and-decision-flagging.md).

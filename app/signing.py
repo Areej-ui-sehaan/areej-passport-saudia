@@ -419,6 +419,11 @@ def _decision_or_404(store: Store, decision_id) -> dict:
     out = dict(row)
     out["conditions"] = json.loads(out.pop("conditions_json") or "[]")
     out["is_authorisation"] = bool(out["is_authorisation"])
+    # ADR 15: correction flag reads as a bool plus the superseded evidence
+    # IDs that raised it (raw 0/1/2 state is re-read inside verify_decision).
+    out["flagged_evidence_ids"] = json.loads(
+        out.pop("flagged_evidence_json", "[]") or "[]")
+    out["flagged_for_review"] = bool(out.pop("flagged_for_review", 0))
     return out
 
 
@@ -520,16 +525,36 @@ def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
         reliance = "blocked_conditions" if unmet else "verified_external_authorisation"
     else:
         reliance = dec["reliance_status"]
+    # ADR 15 two-step protocol: a flagged decision's first verify surfaces
+    # the flag and withholds authorisation reliance (state 1 -> 2); the
+    # confirming verify, after the correction has been reviewed, clears
+    # the flag (2 -> 0) and restores normal reliance.
+    raw = store.q1("SELECT flagged_for_review FROM decisions WHERE id=?",
+                   (decision_id,))
+    flag_state = int(raw["flagged_for_review"] or 0) if raw else 0
+    flag_json = None  # None keeps the stored evidence list (COALESCE below)
+    if flag_state == 1:
+        if dec["is_authorisation"]:
+            reliance = "flagged_for_review"
+        flag_state = 2
+    elif flag_state == 2:
+        flag_state, flag_json = 0, "[]"
     with store.tx() as conn:
         conn.execute(
             "UPDATE decisions SET verification_status='verified', "
-            "verified_by_person=?, verified_at=?, reliance_status=? WHERE id=?",
-            (actor.person_id, now_iso(), reliance, decision_id))
+            "verified_by_person=?, verified_at=?, reliance_status=?, "
+            "flagged_for_review=?, "
+            "flagged_evidence_json=COALESCE(?, flagged_evidence_json) WHERE id=?",
+            (actor.person_id, now_iso(), reliance, flag_state, flag_json,
+             decision_id))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="DECISION_VERIFIED", entity_type="decision",
                            entity_id=decision_id,
-                           payload={"intent": dec["intent"], "reliance_status": reliance})
+                           payload={"intent": dec["intent"],
+                                    "reliance_status": reliance,
+                                    "flagged_for_review": flag_state > 0,
+                                    "flag_state": flag_state})
     return get_decision(store, actor, decision_id)
 
 

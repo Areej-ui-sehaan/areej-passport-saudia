@@ -43,6 +43,12 @@
 > self-acceptance, receipts are terminal (denied/broken carry a reason and
 > dispute the sample), completeness follows the latest handoff, and sealed
 > revisions refuse custody mutations.
+>
+> PR-10 is the PR-10 audit (ADR 15): evidence imports always land
+> quarantined/pending, a human review acceptance (with scan clearance and
+> an in-scope official reference) gates rule use, superseded versions
+> satisfy nothing, and a superseding correction flags decisions taken on
+> the old version — downgrading their reliance until re-verification.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with
