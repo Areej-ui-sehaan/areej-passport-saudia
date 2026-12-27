@@ -7,6 +7,7 @@ workflows, an offline receipt with no permission indicator, and a withdrawal
 that the issuer signs and an independent officer verifies.
 """
 import unittest
+from datetime import datetime, timedelta
 
 from app import cases, projects, signing, submissions
 from app.seed import (ASHA, EPC_ORG, FARAH, ISSUER_ORG, KABIR, MEERA,
@@ -22,9 +23,16 @@ class Pr39HttpFixture(Pr31HttpFixture):
         self.batch_id = row["id"]
         self.project_of_batch = row["project_id"]
 
+    def noticed_at(self):
+        """Half an hour ago, in IST: a fixed calendar date turns into a flake
+        the moment the wall clock walks past the six-hour window."""
+        from datetime import datetime, timedelta, timezone
+        stamp = datetime.now(timezone.utc) - timedelta(minutes=30)
+        return stamp.astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat()
+
     def raise_incident(self, **body):
         body.setdefault("kind", "cyber")
-        body.setdefault("noticed_at", "2026-12-27T14:00:00+05:30")
+        body.setdefault("noticed_at", self.noticed_at())
         body.setdefault("project_id", self.pid)
         return self.call("POST", "/v1/incidents", body, token=self.admin_tok)
 
@@ -44,7 +52,10 @@ class TestIncidentSurface(Pr39HttpFixture):
     def test_a_cyber_incident_is_due_six_hours_after_the_notice(self):
         status, incident = self.raise_incident()
         self.assertEqual(status, 201, incident)
-        self.assertEqual(incident["due_at"], "2026-12-27T14:30:00Z")
+        self.assertEqual(
+            incident["due_at"],
+            (datetime.fromisoformat(incident["noticed_at"].replace("Z", "+00:00"))
+             + timedelta(hours=6)).isoformat().replace("+00:00", "Z"))
         self.assertEqual(incident["provision_ref"], "dpdp.8.6")
         self.assertEqual(incident["provision_state"], "IN_FORCE")
         status, listed = self.call("GET", "/v1/incidents?kind=cyber",
@@ -55,7 +66,7 @@ class TestIncidentSurface(Pr39HttpFixture):
 
     def test_the_environmental_clock_stays_immediate_and_separate(self):
         status, environmental = self.raise_incident(
-            kind="environmental", noticed_at="2026-12-27T14:00:00+05:30")
+            kind="environmental", noticed_at=self.noticed_at())
         self.assertEqual(status, 201, environmental)
         self.assertTrue(environmental["immediate"])
         self.assertEqual(environmental["due_at"], environmental["noticed_at"])

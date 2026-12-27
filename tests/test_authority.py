@@ -3,6 +3,7 @@ import unittest
 
 from app import authority, projects
 from app.errors import ApiError
+from app.seed import EPC_ORG
 from tests.support import (ASHA, FARAH, MEERA, ROHAN, actor, current_version_id,
                            profile_id, project_id, seeded_store)
 
@@ -22,7 +23,9 @@ def make_satisfied(store, officer, version_id, point="P-2"):
             issuer_ref="Issuer (fictional)", instrument_type=inst_type, source_ref=ref,
             phase="PHASE-1", point_ref=point, stream_category=STREAM,
             validity_mode="fixed", printed_valid_from="2026-01-01",
-            printed_valid_to="2027-12-31")
+            printed_valid_to="2027-12-31",
+            holder_org_id=EPC_ORG, jurisdiction="IN-MH (fictional)",
+            parcel_ref="PLOT-DEMO-9 (fictional, Rabale)")
         authority.record_finding(
             store, officer, profile_version_id=version_id, decision="satisfied",
             instrument_id=inst["id"], phase="PHASE-1", point_ref=point,
@@ -148,7 +151,8 @@ class TestScopeEvaluation(unittest.TestCase):
             issuer_ref="Issuer (fictional)", instrument_type="CTO",
             source_ref="O-2 for next building (fictional)", phase="PHASE-1",
             point_ref="P-3", stream_category=STREAM, validity_mode="fixed",
-            printed_valid_from="2026-01-01", printed_valid_to="2027-12-31")
+            printed_valid_from="2026-01-01", printed_valid_to="2027-12-31",
+                jurisdiction="IN-MH (fictional)", parcel_ref="PLOT-DEMO-9 (fictional, Rabale)")
         authority.record_finding(
             self.store, self.officer, profile_version_id=self.version_id,
             decision="satisfied", instrument_id=inst["id"], phase="PHASE-1",
@@ -174,7 +178,9 @@ class TestInstrumentValidityA14(unittest.TestCase):
             self.store, self.officer, profile_version_id=self.version_id,
             issuer_ref="Issuer (fictional)", instrument_type="CTO",
             source_ref=kw.pop("source_ref", "Fictional order"), phase="PHASE-1",
-            point_ref="P-2", stream_category=STREAM, **kw)
+            point_ref="P-2", stream_category=STREAM,
+            holder_org_id=EPC_ORG, jurisdiction="IN-MH (fictional)",
+            parcel_ref="PLOT-DEMO-9 (fictional, Rabale)", **kw)
 
     def test_blank_expiry_never_passes(self):
         inst = self._site_instrument(validity_mode="fixed",

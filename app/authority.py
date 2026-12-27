@@ -22,7 +22,7 @@ from datetime import datetime
 
 from .auth import Actor, accessible_project_or_404, check_action
 from .db import Store
-from .errors import concealed_not_found, missing_basis, validation
+from .errors import ApiError, concealed_not_found, missing_basis, validation
 from .util import new_id, now_dt, now_iso, parse_date, parse_instant
 
 ROUTES = {"INDUSTRIAL_NETWORK", "MUNICIPAL_SEWER", "INTERNAL_ETP",
@@ -40,7 +40,12 @@ DIMENSION_BY_INSTRUMENT = {
     "NETWORK_POINT_VERIFICATION": "network",
     "DESTINATION_ACCEPTANCE": "destination",
 }
-EVALUATOR_VERSION = "pr1-scope-evaluator-1"
+EVALUATOR_VERSION = "pr33-scope-evaluator-2"
+TRANSITION_STATES = {"none", "renewal_pending", "appeal_pending", "unresolved"}
+BASIS_KINDS = {"source_text", "documented_determination", "issuer_clarification",
+               "statutory_rule"}
+SCOPE_DIMENSIONS = ("jurisdiction", "holder", "parcel", "phase", "point", "stream")
+DEFAULT_JURISDICTION = "IN-MH (fictional)"
 
 
 # ------------------------------------------------------------------ utils --
@@ -88,7 +93,8 @@ def create_profile(store: Store, actor: Actor, *, project_id, programme, facilit
                    parcel_ref="", phase, receiving_point, route,
                    timezone_name="Asia/Kolkata", instrument_ref="",
                    effective_from=None, effective_to=None, official_channel="",
-                   suspension_scope="", assets=None, change_reason="Initial profile") -> dict:
+                   suspension_scope="", assets=None, change_reason="Initial profile",
+                   jurisdiction=DEFAULT_JURISDICTION) -> dict:
     accessible_project_or_404(store, actor, project_id)
     check_action(store, actor, "profile_create", project_id=project_id)
     for field, val in [("programme", programme), ("facility_id", facility_id),
@@ -112,7 +118,8 @@ def create_profile(store: Store, actor: Actor, *, project_id, programme, facilit
         _insert_version(conn, store, actor, profile_id, 1, receiving_point, route,
                         timezone_name, instrument_ref, eff_from, eff_to,
                         official_channel, suspension_scope,
-                        change_reason or "Initial profile", version_id)
+                        change_reason or "Initial profile", version_id,
+                        jurisdiction)
         _insert_assets(conn, profile_id, facility_id, assets or [])
         store.append_event(conn, organisation_id=actor.acting_org_id, project_id=project_id,
                            actor_person_id=actor.person_id, action="PROFILE_CREATED",
@@ -128,16 +135,17 @@ def _fmt(dt):
 
 def _insert_version(conn, store, actor, profile_id, version_no, receiving_point, route,
                     timezone_name, instrument_ref, eff_from, eff_to, official_channel,
-                    suspension_scope, change_reason, version_id):
+                    suspension_scope, change_reason, version_id, jurisdiction=""):
     conn.execute(
         "INSERT INTO authority_profile_versions(id,profile_id,version_no,receiving_point,"
         "route,timezone,instrument_ref,effective_from,effective_to,official_channel,"
-        "suspension_scope,change_reason,created_by_person,created_at)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "suspension_scope,change_reason,created_by_person,created_at,jurisdiction)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (version_id, profile_id, version_no, str(receiving_point), route,
          timezone_name or "Asia/Kolkata", instrument_ref or "", _fmt(eff_from),
          _fmt(eff_to), official_channel or "", suspension_scope or "",
-         change_reason, actor.person_id, now_iso()))
+         change_reason, actor.person_id, now_iso(),
+         jurisdiction if jurisdiction is not None else DEFAULT_JURISDICTION))
 
 
 def _insert_assets(conn, profile_id, facility_id, assets):
@@ -154,7 +162,8 @@ def _insert_assets(conn, profile_id, facility_id, assets):
 def supersede_profile(store: Store, actor: Actor, profile_id, *, receiving_point=None,
                       route=None, timezone_name=None, instrument_ref=None,
                       effective_from=None, effective_to=None, official_channel=None,
-                      suspension_scope=None, change_reason, assets=None) -> dict:
+                      suspension_scope=None, change_reason, assets=None,
+                      jurisdiction=None) -> dict:
     """PR-04: a change preserves the old version and clears eligibility.
     There is deliberately no update path for a sealed version."""
     profile = _profile_or_404(store, actor, profile_id)
@@ -177,7 +186,8 @@ def supersede_profile(store: Store, actor: Actor, profile_id, *, receiving_point
         # (the UNIQUE(profile_id, version_no) constraint is the backstop).
         latest = conn.execute(
             "SELECT version_no, receiving_point, route, timezone, instrument_ref,"
-            " effective_from, effective_to, official_channel, suspension_scope"
+            " effective_from, effective_to, official_channel, suspension_scope,"
+            " jurisdiction"
             " FROM authority_profile_versions WHERE profile_id=?"
             " ORDER BY version_no DESC LIMIT 1", (profile_id,)).fetchone()
         cur = dict(latest)
@@ -189,7 +199,8 @@ def supersede_profile(store: Store, actor: Actor, profile_id, *, receiving_point
                         eff_from, eff_to,
                         official_channel or cur["official_channel"],
                         suspension_scope or cur["suspension_scope"],
-                        str(change_reason).strip(), version_id)
+                        str(change_reason).strip(), version_id,
+                        jurisdiction if jurisdiction is not None else cur.get("jurisdiction", ""))
         if assets:
             _insert_assets(conn, profile_id, profile["facility_id"], assets)
         store.append_event(conn, organisation_id=actor.acting_org_id,
@@ -213,15 +224,87 @@ def get_profile(store: Store, actor: Actor, profile_id) -> dict:
 
 
 # -------------------------------------------------------------- instruments --
+def _require_instrument(store: Store, actor: Actor, instrument_id) -> dict:
+    row = store.q1("SELECT * FROM instruments WHERE id=?", (instrument_id,))
+    if not row:
+        raise concealed_not_found()
+    profile = _instrument_project_for(store, actor, dict(row))
+    return {"instrument": dict(row), "profile": profile}
+
+
+def _instrument_project_for(store: Store, actor: Actor, instrument) -> dict:
+    version = None
+    if instrument.get("profile_version_id"):
+        version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                           (instrument["profile_version_id"],))
+    if version is None:
+        found = store.q1(
+            "SELECT profile_version_id FROM scope_findings WHERE instrument_id=? "
+            "ORDER BY created_at, rowid LIMIT 1", (instrument["id"],))
+        if found:
+            version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                               (found["profile_version_id"],))
+    if version is None:
+        raise concealed_not_found()
+    profile = store.q1("SELECT * FROM authority_profiles WHERE id=?",
+                       (version["profile_id"],))
+    if not profile:
+        raise concealed_not_found()
+    project = accessible_project_or_404(store, actor, profile["project_id"])
+    return {"project_id": project["id"], "profile": dict(profile)}
+
+
+def _validate_supersedes(store: Store, supersedes_id, *, issuer_ref) -> dict:
+    """A successor names the act it replaces, and only its own issuer may
+    replace it (PR-33 supersession)."""
+    if supersedes_id is None or not str(supersedes_id).strip():
+        return {}
+    previous = store.q1("SELECT * FROM instruments WHERE id=?",
+                        (str(supersedes_id).strip(),))
+    if previous is None:
+        raise ApiError(422, "SUPERSEDES_UNKNOWN_INSTRUMENT",
+                       "The instrument named as superseded does not exist.",
+                       supersedes_id=str(supersedes_id).strip(),
+                       next_actions=["NAME_AN_EXISTING_INSTRUMENT"])
+    previous = dict(previous)
+    if str(previous["instrument_status"]) == "cancelled":
+        raise ApiError(409, "CANNOT_SUPERSEDE_CANCELLED",
+                       "A cancelled instrument is not replaced by a successor; "
+                       "record a fresh instrument with its own basis.",
+                       instrument_id=previous["id"],
+                       next_actions=["RECORD_A_FRESH_INSTRUMENT"])
+    if previous["superseded_by_instrument_id"] or \
+            str(previous["instrument_status"]) == "superseded":
+        raise ApiError(409, "ALREADY_SUPERSEDED_INSTRUMENT",
+                       "That instrument already has a successor; supersede the "
+                       "latest instrument in the chain instead.",
+                       instrument_id=previous["id"],
+                       superseded_by=previous["superseded_by_instrument_id"],
+                       next_actions=["NAME_THE_LATEST_INSTRUMENT"])
+    if str(previous["issuer_ref"]).strip().lower() != str(issuer_ref).strip().lower():
+        raise ApiError(422, "SUPERSEDES_DIFFERENT_ISSUER",
+                       "Only the issuing authority can replace its own "
+                       "instrument; name the actual issuer of the successor.",
+                       instrument_id=previous["id"],
+                       previous_issuer_ref=previous["issuer_ref"],
+                       issuer_ref=issuer_ref)
+    return previous
+
+
 def record_instrument(store: Store, actor: Actor, *, profile_version_id,
                       issuer_ref, instrument_type, source_ref, holder_org_id=None,
                       parcel_ref="", phase="", point_ref="", stream_category="",
                       validity_mode="unknown", printed_valid_from=None,
                       printed_valid_to=None, supersedes_id=None,
-                      instrument_status="recorded") -> dict:
-    """Record an instrument as its RECORDER, never as its issuer (PR-38
-    distinction, applied early).  Printed dates are preserved verbatim;
-    a blank ``printed_valid_to`` is stored as blank - and never passes."""
+                      instrument_status="recorded", jurisdiction=DEFAULT_JURISDICTION,
+                      transition_state="none", transition_ref="") -> dict:
+    """Record an instrument as its RECORDER, never as its issuer.
+
+    The instrument is scoped on six dimensions - jurisdiction, holder, parcel,
+    phase, point and stream - and its printed dates are preserved verbatim.  A
+    blank expiry is stored as blank and never passes (A14).  Supersession is
+    recorded on both rows; cancellation is a separate act with its own basis.
+    """
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
     if not version:
@@ -237,24 +320,63 @@ def record_instrument(store: Store, actor: Actor, *, profile_version_id,
         raise missing_basis("source_ref", owner="Recording reviewer")
     if validity_mode not in {"fixed", "continuing", "unknown"}:
         raise validation("validity_mode must be fixed, continuing or unknown.")
-    if instrument_status not in {"recorded", "active", "superseded", "cancelled"}:
-        raise validation("instrument_status is not recognised.")
+    if instrument_status not in {"recorded", "active"}:
+        raise ApiError(422, "INSTRUMENT_STATUS_NOT_SETTABLE",
+                       "An instrument is recorded as recorded or active; "
+                       "supersession and cancellation are their own acts.",
+                       allowed=["active", "recorded"],
+                       next_actions=["SUPERSEDE_OR_CANCEL"])
+    if transition_state not in TRANSITION_STATES:
+        raise validation("transition_state is not recognised.",
+                         allowed=sorted(TRANSITION_STATES))
+    if transition_state != "none" and not str(transition_ref or "").strip():
+        raise missing_basis("transition_ref", owner="Recording reviewer")
+    if holder_org_id and not str(holder_org_id).strip():
+        raise missing_basis("holder_org_id")
+    if holder_org_id and store.q1("SELECT id FROM organisations WHERE id=?",
+                                  (str(holder_org_id).strip(),)) is None:
+        raise validation("holder_org_id does not resolve to an organisation.",
+                         code="HOLDER_UNKNOWN", holder_org_id=holder_org_id)
     if printed_valid_from:
         parse_date(printed_valid_from, "printed_valid_from")
     if printed_valid_to:
         parse_date(printed_valid_to, "printed_valid_to")
+    if printed_valid_from and printed_valid_to and \
+            parse_date(printed_valid_to, "printed_valid_to") < \
+            parse_date(printed_valid_from, "printed_valid_from"):
+        raise ApiError(422, "VALIDITY_WINDOW_INVALID",
+                       "The printed validity ends before it begins.",
+                       printed_valid_from=printed_valid_from,
+                       printed_valid_to=printed_valid_to)
+    previous = _validate_supersedes(store, supersedes_id, issuer_ref=issuer_ref)
     instrument_id = new_id("INS")
+    now = now_iso()
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO instruments(id,issuer_ref,instrument_type,source_ref,holder_org_id,"
             "parcel_ref,phase,point_ref,stream_category,validity_mode,printed_valid_from,"
-            "printed_valid_to,supersedes_id,instrument_status,recorded_by,created_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (instrument_id, str(issuer_ref).strip(), instrument_type, str(source_ref).strip(),
-             holder_org_id or None, parcel_ref or "", phase or "", point_ref or "",
-             stream_category or "", validity_mode, printed_valid_from or None,
-             printed_valid_to or None, supersedes_id or None, instrument_status,
-             actor.person_id, now_iso()))
+            "printed_valid_to,supersedes_id,instrument_status,recorded_by,created_at,"
+            "jurisdiction,profile_version_id,transition_state,transition_ref)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (instrument_id, str(issuer_ref).strip(), instrument_type,
+             str(source_ref).strip(), (str(holder_org_id).strip() if holder_org_id else None),
+             parcel_ref or "", phase or "", point_ref or "", stream_category or "",
+             validity_mode, printed_valid_from or None, printed_valid_to or None,
+             previous.get("id") or None, instrument_status,
+             actor.person_id, now, jurisdiction or "",
+             profile_version_id or None, transition_state,
+             str(transition_ref or "").strip()))
+        if previous:
+            conn.execute(
+                "UPDATE instruments SET instrument_status='superseded',"
+                " superseded_at=?, superseded_by_instrument_id=? WHERE id=?",
+                (now, instrument_id, previous["id"]))
+            store.append_event(conn, organisation_id=actor.acting_org_id,
+                               project_id=profile["project_id"],
+                               actor_person_id=actor.person_id,
+                               action="INSTRUMENT_SUPERSEDED",
+                               entity_type="instrument", entity_id=previous["id"],
+                               payload={"superseded_by_instrument_id": instrument_id})
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=profile["project_id"], actor_person_id=actor.person_id,
                            action="INSTRUMENT_RECORDED", entity_type="instrument",
@@ -262,18 +384,161 @@ def record_instrument(store: Store, actor: Actor, *, profile_version_id,
                            payload={"issuer_ref": str(issuer_ref).strip(),
                                     "recorder_person_id": actor.person_id,
                                     "instrument_type": instrument_type,
-                                    "source_ref": str(source_ref).strip()})
-    row = store.q1("SELECT * FROM instruments WHERE id=?", (instrument_id,))
-    out = dict(row)
+                                    "source_ref": str(source_ref).strip(),
+                                    "supersedes_id": previous.get("id") or None,
+                                    "jurisdiction": jurisdiction or "",
+                                    "validity_mode": validity_mode})
+    return get_instrument(store, actor, instrument_id)
+
+
+def cancel_instrument(store: Store, actor: Actor, instrument_id, *, basis_ref,
+                      reason="", effective_from=None) -> dict:
+    """Cancellation is an act of the authority with its own basis, recorded
+    beside the instrument - not a status someone edits into a row."""
+    found = _require_instrument(store, actor, instrument_id)
+    instrument, profile = found["instrument"], found["profile"]
+    project_id = profile["project_id"]
+    check_action(store, actor, "instrument_record", project_id=project_id)
+    if not basis_ref or not str(basis_ref).strip():
+        raise missing_basis("basis_ref", owner="Recording reviewer")
+    if str(instrument["instrument_status"]) == "cancelled":
+        raise ApiError(409, "ALREADY_CANCELLED",
+                       "That instrument is already recorded as cancelled.",
+                       instrument_id=instrument["id"],
+                       cancelled_basis_ref=instrument["cancelled_basis_ref"])
+    if str(instrument["instrument_status"]) == "superseded" or \
+            instrument["superseded_by_instrument_id"]:
+        raise ApiError(409, "CANNOT_CANCEL_SUPERSEDED",
+                       "That instrument has been replaced; cancel its successor "
+                       "instead of the act it replaced.",
+                       instrument_id=instrument["id"],
+                       superseded_by=instrument["superseded_by_instrument_id"])
+    now = now_iso()
+    eff = parse_instant(effective_from, "effective_from").isoformat() \
+        if effective_from else None
+    with store.tx() as conn:
+        conn.execute(
+            "UPDATE instruments SET instrument_status='cancelled', cancelled_at=?,"
+            " cancelled_by=?, cancelled_basis_ref=?, cancellation_reason=? WHERE id=?",
+            (eff or now, actor.person_id, str(basis_ref).strip(), reason or "",
+             instrument["id"]))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=project_id, actor_person_id=actor.person_id,
+                           action="INSTRUMENT_CANCELLED", entity_type="instrument",
+                           entity_id=instrument["id"],
+                           payload={"basis_ref": str(basis_ref).strip(),
+                                    "reason": reason or "",
+                                    "effective_from": eff})
+    return get_instrument(store, actor, instrument_id)
+
+
+def _scope_summary(instrument) -> dict:
+    return {
+        "jurisdiction": instrument["jurisdiction"] or "",
+        "holder_org_id": instrument["holder_org_id"] or "",
+        "parcel_ref": instrument["parcel_ref"] or "",
+        "phase": instrument["phase"] or "",
+        "point_ref": instrument["point_ref"] or "",
+        "stream_category": instrument["stream_category"] or "",
+        "stated": {d: bool((instrument.get(d) or "").strip())
+                   for d in ("jurisdiction", "holder_org_id", "parcel_ref",
+                             "phase", "point_ref", "stream_category")},
+    }
+
+
+def instrument_chain(store: Store, actor: Actor, instrument_id) -> dict:
+    """The supersession chain, both ways, so a reader sees what an instrument
+    replaced and what replaced it."""
+    current = _require_instrument(store, actor, instrument_id)["instrument"]
+    predecessors, successors = [], []
+    seen = {current["id"]}
+    node = current
+    for _ in range(40):
+        prior_id = node.get("supersedes_id")
+        if not prior_id or prior_id in seen:
+            break
+        row = store.q1("SELECT * FROM instruments WHERE id=?", (prior_id,))
+        if not row:
+            break
+        seen.add(prior_id)
+        predecessors.append(dict(row))
+        node = dict(row)
+    node = current
+    for _ in range(40):
+        nxt = node.get("superseded_by_instrument_id")
+        if not nxt or nxt in seen:
+            break
+        row = store.q1("SELECT * FROM instruments WHERE id=?", (nxt,))
+        if not row:
+            break
+        seen.add(nxt)
+        successors.append(dict(row))
+        node = dict(row)
+    return {
+        "instrument_id": current["id"],
+        "predecessors": [{"id": r["id"], "issuer_ref": r["issuer_ref"],
+                          "printed_valid_from": r["printed_valid_from"],
+                          "printed_valid_to": r["printed_valid_to"]}
+                         for r in reversed(predecessors)],
+        "current": {"id": current["id"], "instrument_status": current["instrument_status"],
+                    "printed_valid_from": current["printed_valid_from"],
+                    "printed_valid_to": current["printed_valid_to"]},
+        "successors": [{"id": r["id"], "issuer_ref": r["issuer_ref"],
+                        "printed_valid_from": r["printed_valid_from"],
+                        "printed_valid_to": r["printed_valid_to"]}
+                       for r in successors],
+        "linear": len(predecessors) + len(successors) == len(
+            {current["id"]} | {r["id"] for r in predecessors} | {r["id"] for r in successors}) - 1,
+    }
+
+
+def get_instrument(store: Store, actor: Actor, instrument_id) -> dict:
+    instrument = _require_instrument(store, actor, instrument_id)["instrument"]
+    findings = [dict(r) for r in store.q(
+        "SELECT * FROM scope_findings WHERE instrument_id=? ORDER BY created_at, rowid",
+        (instrument["id"],))]
+    state, reason = _validity_ok(instrument, findings, now_dt())
+    out = dict(instrument)
+    out["scope"] = _scope_summary(instrument)
+    out["validity"] = {"state": state, "reason": reason,
+                       "printed_valid_from": instrument["printed_valid_from"],
+                       "printed_valid_to": instrument["printed_valid_to"],
+                       "validity_mode": instrument["validity_mode"]}
+    out["transition"] = {"state": instrument["transition_state"],
+                         "ref": instrument["transition_ref"]}
+    out["cancellation"] = ({"cancelled_at": instrument["cancelled_at"],
+                            "cancelled_by": instrument["cancelled_by"],
+                            "basis_ref": instrument["cancelled_basis_ref"],
+                            "reason": instrument["cancellation_reason"]}
+                           if instrument["instrument_status"] == "cancelled" else None)
+    out["superseded_by"] = instrument["superseded_by_instrument_id"]
     out["recorder_is_not_issuer"] = True
+    out["is_exemption"] = instrument["instrument_type"] == "EXEMPTION"
     return out
+
+
+def list_instruments(store: Store, actor: Actor, profile_version_id) -> list:
+    version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                       (profile_version_id,))
+    if not version:
+        raise concealed_not_found()
+    _profile_or_404(store, actor, version["profile_id"])
+    rows = store.q((
+        "SELECT DISTINCT i.* FROM instruments i LEFT JOIN scope_findings f "
+        "ON f.instrument_id = i.id "
+        "WHERE i.profile_version_id = ? OR f.profile_version_id = ? "
+        "ORDER BY i.created_at, i.rowid"),
+        (profile_version_id, profile_version_id))
+    return [get_instrument(store, actor, r["id"]) for r in rows]
 
 
 def record_finding(store: Store, actor: Actor, *, profile_version_id, decision,
                    instrument_id=None, phase="", point_ref="", stream_category="",
-                   basis_ref="", basis_kind="source_text", obligation="") -> dict:
-    """A scope determination by an authorised reviewer.  Requires a live
-    grant (or own-org authority) for ``finding_record`` at commit time."""
+                   basis_ref="", basis_kind="source_text", obligation="",
+                   jurisdiction="", holder_org_id=None, parcel_ref="",
+                   transition_ref="") -> dict:
+    """A scope determination by an authorised reviewer, scoped like the
+    instrument it speaks about."""
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
     if not version:
@@ -285,7 +550,14 @@ def record_finding(store: Store, actor: Actor, *, profile_version_id, decision,
         raise validation("decision is not recognised.")
     if obligation and obligation not in {"site", "network", "destination"}:
         raise validation("obligation must be site, network or destination.")
-    grant = None
+    if basis_kind not in BASIS_KINDS:
+        raise validation("basis_kind is not recognised.",
+                         allowed=sorted(BASIS_KINDS))
+    if basis_kind == "documented_determination" and not str(basis_ref or "").strip():
+        raise ApiError(422, "DOCUMENTED_DETERMINATION_REQUIRES_BASIS",
+                       "A documented scope determination must name the document "
+                       "that supports it.",
+                       next_actions=["CITE_THE_DETERMINATION"])
     from .auth import active_grant
     g = active_grant(store, person_id=actor.person_id,
                      organisation_id=actor.acting_org_id,
@@ -296,16 +568,21 @@ def record_finding(store: Store, actor: Actor, *, profile_version_id, decision,
         conn.execute(
             "INSERT INTO scope_findings(id,profile_version_id,instrument_id,phase,point_ref,"
             "stream_category,decision,basis_ref,basis_kind,obligation,reviewer_person_id,"
-            "reviewer_grant_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "reviewer_grant_id,created_at,jurisdiction,holder_org_id,parcel_ref,"
+            "transition_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (finding_id, profile_version_id, instrument_id or None, phase or "",
              point_ref or "", stream_category or "", decision, basis_ref or "",
-             basis_kind or "source_text", obligation or "", actor.person_id, grant, now_iso()))
+             basis_kind or "source_text", obligation or "", actor.person_id, grant,
+             now_iso(), jurisdiction or "", holder_org_id or None, parcel_ref or "",
+             transition_ref or ""))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=profile["project_id"], actor_person_id=actor.person_id,
                            action="SCOPE_FINDING_RECORDED", entity_type="scope_finding",
                            entity_id=finding_id,
                            payload={"decision": decision, "instrument_id": instrument_id,
-                                    "obligation": obligation or None})
+                                    "obligation": obligation or None,
+                                    "basis_kind": basis_kind,
+                                    "transition_ref": transition_ref or None})
     return dict(store.q1("SELECT * FROM scope_findings WHERE id=?", (finding_id,)))
 
 
@@ -346,37 +623,143 @@ def _scope_matches(finding, profile, version, stream_category):
     return (not reasons), reasons
 
 
+def instrument_scope_check(instrument, profile, version, *, jurisdiction="",
+                           holder_org_id=None, parcel_ref="",
+                           stream_category="") -> tuple:
+    """PR-33: the instrument must be scoped to the proposal on jurisdiction,
+    holder, parcel, phase, point and stream.
+
+    A blank on the instrument is reported, never inherited: an order that does
+    not say whose it is, or which parcel it covers, cannot be relied on.  A
+    blank phase, point or stream is a *narrowing* left to the finding, so those
+    three compare only when the instrument states them.
+    """
+    reasons = []
+    version_jurisdiction = (version["jurisdiction"] if "jurisdiction" in version.keys()
+                            else "") or ""
+    target_jurisdiction = jurisdiction or version_jurisdiction
+    if not str(instrument["jurisdiction"] or "").strip():
+        reasons.append("JURISDICTION_UNSTATED")
+    elif target_jurisdiction and \
+            str(instrument["jurisdiction"]).strip() != str(target_jurisdiction).strip():
+        reasons.append("JURISDICTION_MISMATCH")
+    if not str(instrument["holder_org_id"] or "").strip():
+        reasons.append("HOLDER_UNSTATED")
+    elif holder_org_id and \
+            str(instrument["holder_org_id"]).strip() != str(holder_org_id).strip():
+        reasons.append("HOLDER_MISMATCH")
+    if not str(instrument["parcel_ref"] or "").strip():
+        reasons.append("PARCEL_UNSTATED")
+    elif parcel_ref and \
+            str(instrument["parcel_ref"]).strip() != str(parcel_ref).strip():
+        reasons.append("PARCEL_MISMATCH")
+    if instrument["phase"] and instrument["phase"] != profile["phase"]:
+        reasons.append("PHASE_MISMATCH")
+    if instrument["point_ref"] and \
+            instrument["point_ref"] != version["receiving_point"]:
+        reasons.append("POINT_MISMATCH")
+    if instrument["stream_category"] and stream_category and \
+            instrument["stream_category"] != stream_category:
+        reasons.append("STREAM_MISMATCH")
+    return (not reasons), reasons
+
+
+def _determination(findings_for_instrument):
+    """The documented determinations recorded for this instrument, latest last."""
+    return [f for f in findings_for_instrument
+            if f.get("basis_kind") == "documented_determination"
+            and str(f.get("basis_ref") or "").strip()]
+
+
 def _validity_ok(instrument, findings_for_instrument, now: datetime):
-    """PR-33/A14.  Returns (state, reason) where state is ok|unknown|failed."""
-    if instrument["instrument_status"] in {"superseded", "cancelled"}:
-        return "failed", "INSTRUMENT_SUPERSEDED_OR_CANCELLED"
-    if instrument["validity_mode"] == "fixed":
+    """PR-33/A14.  Returns (state, reason) where state is ok|unknown|failed.
+
+    A blank printed expiry never passes - not even with a determination, which
+    speaks to continuing validity, not to an unstated date.  Cancellation and
+    supersession are failures that no determination cures.
+    """
+    status = str(instrument["instrument_status"])
+    if status == "cancelled":
+        return "failed", "INSTRUMENT_CANCELLED"
+    if status == "superseded":
+        return "failed", "INSTRUMENT_SUPERSEDED"
+    determinations = _determination(findings_for_instrument)
+    mode = instrument["validity_mode"]
+    if mode == "fixed":
         if not instrument["printed_valid_to"]:
-            return "unknown", "BLANK_EXPIRY_NEVER_PASSES"
+            return "failed", "BLANK_EXPIRY_NEVER_PASSES"
         try:
             to_d = parse_date(instrument["printed_valid_to"], "printed_valid_to")
         except Exception:
             return "unknown", "PRINTED_VALIDITY_UNREADABLE"
         if now.date() > to_d:
-            # Continuing validity cures an old printed date ONLY via a
-            # documented scope determination - never a generic rule.
-            for f in findings_for_instrument:
-                if f["basis_kind"] == "documented_determination" and f["basis_ref"]:
-                    return "ok", "CONTINUING_VALIDITY_DETERMINED"
+            transition = str(instrument.get("transition_state") or "none")
+            if transition != "none":
+                ref = str(instrument.get("transition_ref") or "").strip()
+                if any(str(d.get("transition_ref") or "").strip() == ref
+                       for d in determinations):
+                    return "ok", "TRANSITION_DETERMINED"
+                return "unknown", "UNRESOLVED_TRANSITION"
+            if determinations:
+                return "ok", "CONTINUING_VALIDITY_DETERMINED"
             return "unknown", "EXPIRED_SCOPE_DETERMINATION_REQUIRED"
         return "ok", "WITHIN_PRINTED_VALIDITY"
-    if instrument["validity_mode"] == "continuing":
-        for f in findings_for_instrument:
-            if f["basis_kind"] == "documented_determination" and f["basis_ref"]:
-                return "ok", "CONTINUING_VALIDITY_DETERMINED"
+    if mode == "continuing":
+        if determinations:
+            return "ok", "CONTINUING_VALIDITY_DETERMINED"
         return "unknown", "CONTINUING_VALIDITY_DETERMINATION_REQUIRED"
     return "unknown", "VALIDITY_MODE_UNRESOLVED"
 
 
+def record_scope_determination(store: Store, actor: Actor, *, profile_version_id,
+                               instrument_id, basis_ref, decision="satisfied",
+                               obligation="", jurisdiction="", holder_org_id=None,
+                               parcel_ref="", phase="", point_ref="",
+                               stream_category="", transition_ref="") -> dict:
+    """A documented scope determination (A14).
+
+    This is the only thing that cures an expired printed date or a continuing
+    validity claim: a reviewer, with a grant, naming the instrument, the
+    dimension and the document that supports the determination.  A generic
+    continuing-validity rule is evidence *about* the regime; it is never a
+    determination.
+    """
+    if not str(basis_ref or "").strip():
+        raise ApiError(422, "DOCUMENTED_DETERMINATION_REQUIRES_BASIS",
+                       "A documented scope determination must name the document "
+                       "that supports it.",
+                       next_actions=["CITE_THE_DETERMINATION"])
+    instrument = _require_instrument(store, actor, instrument_id)["instrument"]
+    if instrument["profile_version_id"] and \
+            str(instrument["profile_version_id"]) != str(profile_version_id):
+        raise ApiError(422, "DETERMINATION_WRONG_PROFILE_VERSION",
+                       "The instrument belongs to a different profile version.",
+                       instrument_profile_version_id=instrument["profile_version_id"])
+    if transition_ref:
+        if str(instrument["transition_ref"] or "").strip() != str(transition_ref).strip():
+            raise ApiError(422, "TRANSITION_REF_MISMATCH",
+                           "The determination names a transition that is not "
+                           "recorded on this instrument.",
+                           instrument_transition_ref=instrument["transition_ref"],
+                           transition_ref=transition_ref)
+    finding = record_finding(
+        store, actor, profile_version_id=profile_version_id, decision=decision,
+        instrument_id=instrument_id, phase=phase, point_ref=point_ref,
+        stream_category=stream_category, basis_ref=str(basis_ref).strip(),
+        basis_kind="documented_determination", obligation=obligation,
+        jurisdiction=jurisdiction, holder_org_id=holder_org_id,
+        parcel_ref=parcel_ref, transition_ref=transition_ref)
+    return finding
+
+
 def evaluate(store: Store, actor: Actor, *, profile_version_id,
-             stream_category=""):
-    """PR-34: evaluate site / network / destination obligations
-    independently.  A verified prohibition forces HELD overall."""
+             stream_category="", jurisdiction="", holder_org_id=None,
+             parcel_ref=""):
+    """PR-33/PR-34: evaluate site / network / destination obligations
+    independently.  A verified prohibition forces HELD overall.
+
+    Every instrument is checked on the six scope dimensions and on its
+    validity before it may satisfy anything (A14)."""
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
     if not version:
@@ -398,7 +781,11 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
     docs = [dict(r) for r in store.q(
         "SELECT * FROM evidence_docs WHERE profile_version_id=? ORDER BY created_at, rowid",
         (profile_version_id,))]
-    instruments = {}
+    # Every instrument recorded for this profile version is reported on, plus
+    # any cited by a finding (rows recorded before the version link existed).
+    instruments = {r["id"]: dict(r) for r in store.q(
+        "SELECT * FROM instruments WHERE profile_version_id=? ORDER BY created_at, rowid",
+        (profile_version_id,))}
     for f in findings:
         if f["instrument_id"] and f["instrument_id"] not in instruments:
             row = store.q1("SELECT * FROM instruments WHERE id=?", (f["instrument_id"],))
@@ -462,20 +849,38 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
                                         "message": f"Finding scope does not match the proposal ({code})."})
                 continue
             if inst is not None:
+                if inst["instrument_type"] == "EXEMPTION" and dim != "site":
+                    dimensions[dim]["reasons"].append("EXEMPTION_DIMENSION_UNSUPPORTED")
+                    all_reasons.append({
+                        "code": "EXEMPTION_DIMENSION_UNSUPPORTED", "dimension": dim,
+                        "source": inst["id"],
+                        "message": "An exemption order cannot stand in for a "
+                                   "network or destination obligation."})
+                    continue
+                scope_ok, scope_codes = instrument_scope_check(
+                    inst, profile, version, jurisdiction=jurisdiction,
+                    holder_org_id=holder_org_id, parcel_ref=parcel_ref,
+                    stream_category=stream_category)
+                if not scope_ok:
+                    for code in scope_codes:
+                        dimensions[dim]["reasons"].append(code)
+                        all_reasons.append({
+                            "code": code, "dimension": dim, "source": inst["id"],
+                            "message": "The instrument's scope does not cover "
+                                       "this proposal on every dimension."})
+                    continue
                 vstate, vreason = _validity_ok(inst, by_instrument.get(inst["id"], []), now)
                 if vstate != "ok":
                     dimensions[dim]["reasons"].append(vreason)
                     all_reasons.append({"code": vreason, "dimension": dim, "source": inst["id"],
                                         "message": "Instrument validity is not established for reliance."})
                     continue
-                # Instrument's own printed scope (when present) must also match.
-                if inst["phase"] and inst["phase"] != profile["phase"]:
-                    dimensions[dim]["reasons"].append("PHASE_MISMATCH")
-                    continue
-                if inst["point_ref"] and inst["point_ref"] != version["receiving_point"]:
-                    dimensions[dim]["reasons"].append("POINT_MISMATCH")
-                    continue
-            mode = "VERIFIED_INAPPLICABLE" if f["decision"] == "verified_inapplicable" else "RECORDED_BASIS"
+            if inst is not None and inst["instrument_type"] == "EXEMPTION":
+                mode = "EXEMPTION"
+            elif f["decision"] == "verified_inapplicable":
+                mode = "VERIFIED_INAPPLICABLE"
+            else:
+                mode = "RECORDED_BASIS"
             satisfied_modes[dim].append(mode)
         elif f["decision"] == "unresolved":
             dim = f["obligation"] or None
@@ -543,6 +948,23 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
                 all_reasons.append({"code": f"{name.upper()}_BASIS_MISSING", "dimension": name,
                                     "message": f"No recorded basis proves the {name} obligation."})
 
+    instrument_states = []
+    for inst_id, inst in instruments.items():
+        state, reason = _validity_ok(inst, by_instrument.get(inst_id, []), now)
+        scope_ok, scope_codes = instrument_scope_check(
+            inst, profile, version, jurisdiction=jurisdiction,
+            holder_org_id=holder_org_id, parcel_ref=parcel_ref,
+            stream_category=stream_category)
+        instrument_states.append({
+            "instrument_id": inst_id, "instrument_type": inst["instrument_type"],
+            "instrument_status": inst["instrument_status"],
+            "superseded_by": inst["superseded_by_instrument_id"],
+            "transition_state": inst["transition_state"],
+            "validity": {"state": state, "reason": reason},
+            "scope_ok": scope_ok, "scope_reasons": scope_codes,
+            "is_exemption": inst["instrument_type"] == "EXEMPTION",
+        })
+
     assessment_id = new_id("ASM")
     with store.tx() as conn:
         conn.execute(
@@ -555,13 +977,17 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
                            action="ROUTE_ASSESSED", entity_type="route_assessment",
                            entity_id=assessment_id,
                            payload={"status": overall, "stream_category": stream_category,
-                                    "profile_version_id": profile_version_id})
+                                    "profile_version_id": profile_version_id,
+                                    "jurisdiction": jurisdiction})
     return {
         "assessment_id": assessment_id, "profile_version_id": profile_version_id,
         "profile_id": profile["id"], "status": overall,
         "meaning": ("Assessment of recorded evidence only. This is not a "
                     "discharge permission, consent or filing."),
         "dimensions": dimensions, "reasons": all_reasons,
+        "instruments": instrument_states,
+        "jurisdiction": jurisdiction or (
+            version["jurisdiction"] if "jurisdiction" in version.keys() else ""),
         "evaluator_version": EVALUATOR_VERSION, "assessed_at": now_iso(),
         "eligibility": eligibility_for(store, profile_version_id),
     }
@@ -576,3 +1002,177 @@ def list_assessments(store: Store, actor: Actor, profile_version_id):
     rows = store.q("SELECT * FROM route_assessments WHERE profile_version_id=?"
                    " ORDER BY created_at, rowid", (profile_version_id,))
     return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------------------- CLI ----
+def instrument_snapshot(store: Store, actor: Actor, profile_version_id,
+                        stream_category="") -> dict:
+    """What the pilot has on file for one profile version, and what each
+    instrument is worth: scope on six dimensions, validity, transition."""
+    version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                       (profile_version_id,))
+    if not version:
+        raise concealed_not_found()
+    profile = _profile_or_404(store, actor, version["profile_id"])
+    now = now_dt()
+    rows = list_instruments(store, actor, profile_version_id)
+    states = []
+    for inst in rows:
+        findings = [dict(r) for r in store.q(
+            "SELECT * FROM scope_findings WHERE instrument_id=? "
+            "ORDER BY created_at, rowid", (inst["id"],))]
+        state, reason = _validity_ok(inst, findings, now)
+        ok, codes = instrument_scope_check(inst, profile, version,
+                                            stream_category=stream_category)
+        states.append({
+            "instrument_id": inst["id"],
+            "instrument_type": inst["instrument_type"],
+            "issuer_ref": inst["issuer_ref"],
+            "source_ref": inst["source_ref"],
+            "status": inst["instrument_status"],
+            "validity": {"state": state, "reason": reason},
+            "printed_valid_from": inst["printed_valid_from"],
+            "printed_valid_to": inst["printed_valid_to"],
+            "scope_ok": ok, "scope_reasons": codes,
+            "transition_state": inst["transition_state"],
+            "transition_ref": inst["transition_ref"],
+            "determinations": [f["basis_ref"] for f in findings
+                               if f["basis_kind"] == "documented_determination"],
+        })
+    unresolved = [s for s in states
+                  if s["validity"]["state"] != "ok" and s["status"] not in
+                  {"cancelled", "superseded"}]
+    overdue = [s for s in states if s["validity"]["reason"] ==
+               "EXPIRED_SCOPE_DETERMINATION_REQUIRED"]
+    return {
+        "profile_version_id": profile_version_id,
+        "profile_id": profile["id"],
+        "jurisdiction": version["jurisdiction"] or "",
+        "instruments": states,
+        "unresolved_count": len(unresolved),
+        "awaiting_determination": [s["instrument_id"] for s in overdue],
+        "state": ("DETERMINATION_REQUIRED" if unresolved else "SCOPE_RECORDED"),
+    }
+
+
+def _cli(argv=None) -> int:  # pragma: no cover - exercised by the CLI tests
+    import argparse
+    import sys
+
+    from .auth import actor_from_token, create_session
+    from .db import Store as _Store
+    from .seed import MEERA, UTIL_ORG, seed_demo
+
+    parser = argparse.ArgumentParser(prog="python3 -m app.authority")
+    parser.add_argument("command", nargs="?",
+                        choices=["scope", "instruments", "determine", "cancel",
+                                 "history"], default="scope")
+    parser.add_argument("target", nargs="?")
+    parser.add_argument("--db", default="data/pilot.db")
+    parser.add_argument("--profile-version", default=None)
+    parser.add_argument("--stream", default="INDUSTRIAL_COMMISSIONING")
+    parser.add_argument("--basis-ref", default="")
+    parser.add_argument("--transition-ref", default="")
+    parser.add_argument("--obligation", default="site")
+    parser.add_argument("--person", default=MEERA)
+    parser.add_argument("--org", default=UTIL_ORG)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+
+    store = _Store(args.db)
+    if not store.q1("SELECT id FROM projects LIMIT 1"):
+        seed_demo(store)
+    try:
+        session = create_session(store, person_id=args.person,
+                                 acting_org_id=args.org, mfa_verified=True)
+        actor = actor_from_token(store, session["token"])
+    except ApiError:
+        print("The demo identities are not seeded in this database; run "
+              "python3 -m app.seed first.", file=sys.stderr)
+        return 2
+    try:
+        if not args.profile_version:
+            vid, _pid = current_profile(store, actor)
+        else:
+            vid = args.profile_version
+        if args.command == "instruments":
+            out = instrument_snapshot(store, actor, vid,
+                                      stream_category=args.stream)
+        elif args.command == "scope":
+            out = evaluate(store, actor, profile_version_id=vid,
+                           stream_category=args.stream)
+        elif args.command == "determine":
+            out = record_scope_determination(
+                store, actor, profile_version_id=vid,
+                instrument_id=args.target or "", basis_ref=args.basis_ref,
+                obligation=args.obligation, transition_ref=args.transition_ref)
+        elif args.command == "cancel":
+            out = cancel_instrument(store, actor, args.target or "",
+                                    basis_ref=args.basis_ref)
+        else:
+            out = instrument_chain(store, actor, args.target or "")
+    except ApiError as error:
+        print(f"REFUSED {error.code}: {error.message}", file=sys.stderr)
+        return 2
+    if args.command == "instruments":
+        code = 0 if out["state"] == "SCOPE_RECORDED" else 3
+    elif args.command == "scope":
+        code = 0 if out["status"] == "REQUIREMENTS_RECORDED" else 3
+    else:
+        code = 0
+    if args.json:
+        print(json.dumps(out, indent=2, sort_keys=True, default=str))
+        return code
+    if args.command == "history":
+        print(f"instrument {out['instrument_id']}")
+        for item in out["predecessors"]:
+            print(f"  replaced {item['id']} {item['printed_valid_from']} - "
+                  f"{item['printed_valid_to']}")
+        print(f"  current  {out['current']['id']} "
+              f"{out['current']['printed_valid_from']} - "
+              f"{out['current']['printed_valid_to']}")
+        for item in out["successors"]:
+            print(f"  replaced by {item['id']} {item['printed_valid_from']} - "
+                  f"{item['printed_valid_to']}")
+        return 0
+    if args.command in {"determine", "cancel"}:
+        print(json.dumps(out, indent=2, sort_keys=True, default=str))
+        return 0
+    if args.command == "instruments":
+        print(f"profile version {out['profile_version_id']} "
+              f"(jurisdiction {out['jurisdiction'] or 'unstated'})")
+        for item in out["instruments"]:
+            print(f"  {item['instrument_id']} {item['instrument_type']:<22} "
+                  f"{item['status']:<10} {item['validity']['reason']:<40} "
+                  f"printed {item['printed_valid_from']} to "
+                  f"{item['printed_valid_to']}")
+            if item["scope_reasons"]:
+                print(f"      scope: {', '.join(item['scope_reasons'])}")
+            if item["determinations"]:
+                print(f"      determinations: {len(item['determinations'])}")
+        print("result:", out["state"],
+              f"({out['unresolved_count']} instrument(s) not established)")
+        return 0 if out["state"] == "SCOPE_RECORDED" else 3
+    print(f"status: {out['status']}")
+    for dim, info in out["dimensions"].items():
+        print(f"  {dim:<12} {info['outcome']:<10} {info['mode'] or ''}")
+    for reason in out["reasons"]:
+        print(f"  reason {reason['code']}"
+              + (f" ({reason['dimension']})" if reason.get("dimension") else ""))
+    print("meaning:", out["meaning"])
+    return 0 if out["status"] == "REQUIREMENTS_RECORDED" else 3
+
+
+def current_profile(store: Store, actor: Actor):
+    """The pilot's only profile and its current version (or the first)."""
+    row = store.q1("SELECT * FROM authority_profiles ORDER BY created_at, rowid LIMIT 1")
+    if not row:
+        raise concealed_not_found()
+    accessible_project_or_404(store, actor, row["project_id"])
+    cur = current_version(store, row["id"])
+    return (cur["id"] if cur else None), row["id"]
+
+
+if __name__ == "__main__":  # pragma: no cover
+    import sys
+    sys.exit(_cli())

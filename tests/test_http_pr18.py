@@ -43,7 +43,8 @@ class TestPr18Http(HttpFixture):
                 source_ref=f"O-2 {dimension} instrument (fictional)",
                 holder_org_id=DEV_ORG, phase="PHASE-1", point_ref="P-2",
                 stream_category="INDUSTRIAL_COMMISSIONING",
-                validity_mode="continuing")
+                validity_mode="continuing",
+                jurisdiction="IN-MH (fictional)", parcel_ref="PLOT-DEMO-9 (fictional, Rabale)")
             authority.record_finding(
                 self.store, officer, profile_version_id=version_id,
                 decision="satisfied", instrument_id=inst["id"], phase="PHASE-1",

@@ -189,7 +189,57 @@ def seed_demo(store: Store) -> dict:
                                   kind="generic_continuing_validity_rule",
                                   source_ref="Generic continuing-validity note (fictional)",
                                   verified=True)
-    # Baseline assessment: must be REVIEW_REQUIRED (A15).
+
+    # --- A14 fixture (PR-33): an expired-looking historical order ------------
+    # The order reads 2019-2020 on its face.  A generic continuing-validity rule
+    # is on file and is *not* a scope determination: the order cannot be relied
+    # on until a reviewer records one, by document, against this instrument.
+    historic = authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="CTO",
+        source_ref="Consent O-1 (fictional), printed validity 2019-01-01 to 2020-12-31",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2019-01-01",
+        printed_valid_to="2020-12-31", jurisdiction="IN-MH (fictional)")
+    authority.record_finding(store, officer, profile_version_id=version_id,
+                             decision="satisfied", instrument_id=historic["id"],
+                             phase="PHASE-1", point_ref="P-2",
+                             stream_category="INDUSTRIAL_COMMISSIONING",
+                             basis_ref="O-1 clause 2 (fictional): industrial stream at P-2",
+                             obligation="site")
+    # The same issuer's renewal is under consideration and unresolved: an
+    # expired instrument in transition is not the same thing as an expiry a
+    # reviewer has determined to continue.
+    authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="CTO",
+        source_ref="Consent O-1 renewal application (fictional), pending",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2021-01-01",
+        printed_valid_to="2021-12-31", jurisdiction="IN-MH (fictional)",
+        transition_state="renewal_pending",
+        transition_ref="RENEWAL-O-1 (fictional)")
+
+    # An exemption is a species of instrument, not a hole in the record: it is
+    # scoped, printed and (here) cancelled by the issuer with a basis, so it can
+    # never quietly cover a dimension it was never meant to.
+    exempt = authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="EXEMPTION",
+        source_ref="Site exemption E-3 (fictional): commissioning-phase site works",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2026-01-01",
+        printed_valid_to="2026-06-30", jurisdiction="IN-MH (fictional)")
+    authority.cancel_instrument(
+        store, officer, exempt["id"],
+        basis_ref="MPCB-style cancellation letter C-3 (fictional)",
+        reason="The issuer cancelled the site exemption before use (fictional).")
+
+    # Baseline assessment: must be REVIEW_REQUIRED (A15) and must show the
+    # expired order as awaiting a determination, not as valid (A14).
     authority.evaluate(store, reviewer, profile_version_id=version_id,
                        stream_category="INDUSTRIAL_COMMISSIONING")
 

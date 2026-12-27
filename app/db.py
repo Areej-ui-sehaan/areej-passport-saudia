@@ -154,7 +154,20 @@ CREATE TABLE IF NOT EXISTS instruments (
         CHECK (instrument_status IN ('recorded','active','superseded','cancelled')),
     recorded_by TEXT NOT NULL,
     verified_at TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-33: the six scope dimensions.  Phase, point and stream are above;
+    -- jurisdiction, holder (holder_org_id) and parcel are the rest, plus the
+    -- link to the profile version that relied on the instrument.
+    jurisdiction TEXT NOT NULL DEFAULT '',
+    profile_version_id TEXT,
+    superseded_at TEXT,
+    superseded_by_instrument_id TEXT,
+    cancelled_at TEXT,
+    cancelled_by TEXT,
+    cancelled_basis_ref TEXT NOT NULL DEFAULT '',
+    cancellation_reason TEXT NOT NULL DEFAULT '',
+    transition_state TEXT NOT NULL DEFAULT 'none',
+    transition_ref TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS scope_findings (
     id TEXT PRIMARY KEY,
@@ -721,6 +734,7 @@ from .schema_pr25 import PR25_COLUMNS, PR25_SCHEMA
 from .schema_pr29 import PR29_COLUMNS, PR29_SCHEMA
 from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
 from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
+from .schema_pr33 import PR33_COLUMNS
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
@@ -776,6 +790,8 @@ class Store:
         for table, columns in PR40_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR41_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR33_COLUMNS.items():
             self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):
