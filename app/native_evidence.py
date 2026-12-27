@@ -26,11 +26,17 @@ DISCLAIMER = ("Support inventory only. This listing does not certify any "
               "or any other law; verification status is shown per item.")
 
 
+def _public_row(row) -> dict:
+    out = dict(row)
+    out["original_bytes_retained"] = out.pop("content_blob", None) is not None
+    return out
+
+
 def _artefact_or_404(store: Store, artefact_id) -> dict:
     row = store.q1("SELECT * FROM signed_artefacts WHERE id=?", (artefact_id,))
     if not row:
         raise concealed_not_found()
-    return dict(row)
+    return _public_row(row)
 
 
 def _project_for_revision(store: Store, revision_id):
@@ -88,19 +94,23 @@ def register_signed_artefact(store: Store, actor: Actor, *, artefact_kind,
     if not digest:
         raise missing_basis("raw_content or raw_digest")
     art_id = new_id("ART")
+    content_blob = None
+    if raw_content is not None:
+        content_blob = (bytes(raw_content) if isinstance(raw_content, (bytes, bytearray))
+                        else str(raw_content).encode("utf-8"))
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO signed_artefacts(id,artefact_kind,issuer_org_id,"
             "issuer_ref,recorder_person_id,recorder_org_id,evidence_file_id,"
             "signature_id,raw_digest,media_type,file_length,provider_ref,"
             "certificate_chain_digest,validation_status,device_facts,"
-            "batch_revision_id,note,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?,?,?,?)",
+            "batch_revision_id,note,created_at,content_blob) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?,?,?,?,?)",
             (art_id, kind, issuer_org_id, issuer_ref or "", actor.person_id,
              actor.acting_org_id, evidence_file_id or None, signature_id or None,
              digest, media_type or "", file_length, provider_ref or "",
              certificate_chain_digest or "", device_facts or "unknown",
-             batch_revision_id or None, note or "", now_iso()))
+             batch_revision_id or None, note or "", now_iso(), content_blob))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=project_id, actor_person_id=actor.person_id,
                            action="SIGNED_ARTEFACT_RECORDED", entity_type="signed_artefact",
@@ -193,7 +203,7 @@ def section63_inventory(store: Store, actor: Actor, *,
         ev_ids = [r["id"] for r in store.q("SELECT id FROM evidence_files")]
         rows = [r for r in rows if _visible_artefact(store, actor, r)]
     for r in rows:
-        d = dict(r)
+        d = _public_row(r)
         d["recorder_is_issuer"] = (d["recorder_org_id"] == d["issuer_org_id"]
                                    and d["artefact_kind"] in EXTERNAL_KINDS)
         artefacts.append(d)

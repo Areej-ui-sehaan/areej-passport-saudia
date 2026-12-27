@@ -165,6 +165,15 @@ python3 -m unittest discover -s tests -v          # 322 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
+## Implementation — PR 24–28: Evidence access and disclosure (export, verify, retain, disclose, exit)
+
+[docs/pr-24.md](docs/pr-24.md) … [docs/pr-28.md](docs/pr-28.md) describe the seventh iteration (Delivery Plan §12, PRD §10): a signed export package bounded by a committed sequence — reproducible content hashes despite different packaging dates, readable chronology, originals rather than references, and a redacted derivative that can never claim original completeness (PR-24); an offline verifier with independently supplied signer roots and distinct outcomes for a changed byte, a removed attachment and an omitted timestamp chain (PR-25); retention obligations resolved by record class and party where a cancellation during a hold leaves the records retrievable and no organisation can lift another's preservation hold (PR-26); a restricted/shared/releasable field register with designated-reviewer disclosure decisions, an independent second check and omissions bounded by the approval (PR-27); and an exit delivery that hands a copy and a verifier to both approved destinations, records acceptance, residual obligations and deactivation, and lets a utility custodian verify the retained package after the billed account closes (PR-28). ADRs 28–32 live in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 482 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
 ## Repository contents
 
 Markdown planning documents, the PR 1 Python implementation under `app/` with tests under `tests/`, and PR documentation under `docs/`. No open-source license is granted by this repository at this time.

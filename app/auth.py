@@ -58,7 +58,10 @@ ROLE_ACTIONS = {
                   "hold_release", "escalation_record", "execution_report",
                   "closeout_run", "closeout_exception", "followup_admin",
                   "followup_assign", "followup_report", "dispute_open",
-                  "dispute_review"},
+                  "dispute_review",
+                  # PR-24..PR-28 evidence access and disclosure.
+                  "export_build", "export_verify", "retention_admin",
+                  "disclosure_review", "exit_deliver"},
     "project_admin": {"project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
@@ -67,7 +70,8 @@ ROLE_ACTIONS = {
                       "checks_run", "submission_seal", "review_question",
                       "hold_report", "hold_programme", "hold_confirm", "hold_broaden",
                       "escalation_record", "execution_report", "closeout_run",
-                      "followup_assign", "followup_report", "dispute_open"},
+                      "followup_assign", "followup_report", "dispute_open",
+                      "export_build", "export_verify"},
     "contractor_preparer": {"project_create", "party_update", "search",
                             "batch_create", "batch_save", "declaration_record",
                             "lineage_split", "lineage_merge", "custody_record",
@@ -80,7 +84,8 @@ ROLE_ACTIONS = {
     "contractor_signatory": {"search", "batch_save", "signing_challenge",
                              "signing_complete", "signing_refuse",
                              "submission_seal", "decision_record",
-                             "hold_report", "execution_report", "dispute_open"},
+                             "hold_report", "execution_report", "dispute_open",
+                             "export_build", "export_verify"},
     "utility_reviewer": {"search", "assessment_run", "custody_accept",
                          "evidence_verify", "transport_receipt",
                          "checks_run", "review_assign", "review_question",
@@ -109,7 +114,10 @@ ROLE_ACTIONS = {
                                  "escalation_record", "execution_report",
                                  "closeout_run", "closeout_exception",
                                  "followup_admin", "followup_assign",
-                                 "followup_report", "dispute_open", "dispute_review"},
+                                 "followup_report", "dispute_open", "dispute_review",
+                                 "export_build", "export_verify",
+                                 "retention_admin", "disclosure_review",
+                                 "exit_deliver"},
     "records_officer": {"export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
@@ -117,7 +125,9 @@ ROLE_ACTIONS = {
                         "hold_report", "hold_confirm", "hold_release",
                         "escalation_record", "execution_report", "closeout_run",
                         "followup_admin", "followup_assign", "followup_report",
-                        "dispute_open", "dispute_review"},
+                        "dispute_open", "dispute_review",
+                        "export_build", "export_verify", "retention_admin",
+                        "disclosure_review", "exit_deliver"},
     "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
@@ -127,7 +137,7 @@ ROLE_ACTIONS = {
                        "execution_report"},
     "laboratory_contributor": {"evidence_record", "custody_handoff",
                                "custody_accept", "native_evidence_record"},
-    "auditor": {"search", "export_metadata"},
+    "auditor": {"search", "export_metadata", "export_verify"},
     "support": set(),
 }
 SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
@@ -137,7 +147,12 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      "policy_approve", "submission_seal", "signing_challenge",
                      "signing_complete", "signing_refuse", "decision_verify",
                      "native_evidence_verify",
-                     "hold_release", "hold_confirm", "closeout_exception"}
+                     "hold_release", "hold_confirm", "closeout_exception",
+                     # PR-24..PR-28: exports, disclosure decisions,
+                     # retention administration and exit delivery carry
+                     # personal data and residual obligations.
+                     "export_build", "retention_admin", "disclosure_review",
+                     "exit_deliver"}
 
 SESSION_HOURS = 12
 
