@@ -99,18 +99,50 @@ class Pr24Handlers:
             authority_ref=body.get("authority_ref") or "",
             categories=body.get("categories"),
             designated_reviewer_person=body.get("designated_reviewer_person"),
-            designated_reviewer_org=body.get("designated_reviewer_org") or None)
+            designated_reviewer_org=body.get("designated_reviewer_org") or None,
+            exemptions=body.get("exemptions"),
+            third_parties=body.get("third_parties"))
 
     def list_disclosure_reviews(self, actor, params, query, body):
         return 200, {"items": disclosure.list_reviews(
             self.store, actor, package_id=params["package_id"])}
+
+    def get_disclosure_review(self, actor, params, query, body):
+        return 200, disclosure.get_review(self.store, actor, params["review_id"])
 
     def decide_disclosure(self, actor, params, query, body):
         return 200, disclosure.decide_disclosure(
             self.store, actor, params["review_id"],
             decision=body.get("decision"),
             decision_ref=body.get("decision_ref") or "",
-            second_check_person=body.get("second_check_person"))
+            second_check_person=body.get("second_check_person"),
+            severability=body.get("severability"),
+            severability_refusal=body.get("severability_refusal") or "",
+            override_clause=body.get("override_clause") or "",
+            override_basis=body.get("override_basis") or "",
+            mark_treatment=body.get("mark_treatment"))
+
+    def list_disclosure_exemptions(self, actor, params, query, body):
+        return 200, {"items": disclosure.list_exemptions(
+            self.store, actor, params["review_id"])}
+
+    def list_disclosure_third_parties(self, actor, params, query, body):
+        return 200, {"items": disclosure.list_third_parties(
+            self.store, actor, params["review_id"])}
+
+    def record_third_party_representation(self, actor, params, query, body):
+        return 200, disclosure.record_third_party_representation(
+            self.store, actor, params["review_id"],
+            body.get("organisation_id"),
+            representation_ref=body.get("representation_ref") or "",
+            outcome=body.get("outcome"),
+            basis=body.get("basis") or "",
+            confidentiality_mark=bool(body.get("confidentiality_mark")))
+
+    def waive_third_party_notice(self, actor, params, query, body):
+        return 200, disclosure.waive_third_party_notice(
+            self.store, actor, params["review_id"],
+            body.get("organisation_id"), reason=body.get("reason") or "")
 
     def build_derivative(self, actor, params, query, body):
         package = disclosure.build_derivative(

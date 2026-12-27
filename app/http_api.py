@@ -343,6 +343,16 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.list_disclosure_reviews)
         r("POST", "/v1/disclosure-reviews/{review_id}/decision",
           self.decide_disclosure)
+        r("GET", "/v1/disclosure-reviews/{review_id}",
+          self.get_disclosure_review)
+        r("GET", "/v1/disclosure-reviews/{review_id}/exemptions",
+          self.list_disclosure_exemptions)
+        r("GET", "/v1/disclosure-reviews/{review_id}/third-parties",
+          self.list_disclosure_third_parties)
+        r("POST", "/v1/disclosure-reviews/{review_id}/representations",
+          self.record_third_party_representation)
+        r("POST", "/v1/disclosure-reviews/{review_id}/third-party-waivers",
+          self.waive_third_party_notice)
         r("POST", "/v1/disclosure-reviews/{review_id}/derivative",
           self.build_derivative)
         r("GET", "/v1/projects/{project_id}/field-classifications",
