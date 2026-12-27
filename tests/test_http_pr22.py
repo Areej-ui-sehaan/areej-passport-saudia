@@ -1,0 +1,84 @@
+"""PR-22 HTTP contract: fractional window_days is a 422, a bare NO_IMPACT
+outcome is refused for missing basis, health marker. Fixture state via
+domain helpers; asserted surface is HTTP."""
+from app import authority, cases, followups, projects
+from app.seed import ASHA, EPC_ORG, FARAH, MEERA
+from tests.support import actor, current_version_id, project_id
+from tests.test_http_api import HttpFixture
+
+DEV_ORG = "ORG-DEV-DEMO"
+
+
+class TestPr22Http(HttpFixture):
+    def _seed(self):
+        preparer = actor(self.store, ASHA)
+        admin = actor(self.store, FARAH)
+        officer = actor(self.store, MEERA)
+        pid = project_id(self.store)
+        projects.set_party(self.store, admin, pid, "ehs_lead", {
+            "organisation_id": EPC_ORG,
+            "delegation_ref": "Delegation roster DEMO (fictional)"})
+        projects.set_party(self.store, admin, pid, "consent_holder", {
+            "organisation_id": DEV_ORG,
+            "legal_name_snapshot": "Konkan (fictional)",
+            "delegation_ref": "Delegation roster DEMO (fictional)"})
+        batch = cases.create_batch(
+            self.store, preparer, project_id=pid,
+            opening_litres_raw="12 kL", opening_state="measured",
+            event_purpose="COMMISSIONING_DISCHARGE")
+        rev = batch["revisions"][0]["id"]
+        cases.set_quantity(self.store, preparer, revision_id=rev,
+                           raw="12 kL", state="measured",
+                           measurement_source="Tank gauge (fictional)")
+        cases.set_declaration_assertion(self.store, preparer, revision_id=rev,
+                                        assertion="none")
+        version_id = current_version_id(self.store)
+        for dimension, itype in (("site", "EC"),
+                                 ("network", "NETWORK_AGREEMENT"),
+                                 ("destination", "DESTINATION_ACCEPTANCE")):
+            inst = authority.record_instrument(
+                self.store, officer, profile_version_id=version_id,
+                issuer_ref="Issuer (fictional)", instrument_type=itype,
+                source_ref=f"O-2 {dimension} instrument (fictional)",
+                holder_org_id=DEV_ORG, phase="PHASE-1", point_ref="P-2",
+                stream_category="INDUSTRIAL_COMMISSIONING",
+                validity_mode="continuing")
+            authority.record_finding(
+                self.store, officer, profile_version_id=version_id,
+                decision="satisfied", instrument_id=inst["id"], phase="PHASE-1",
+                point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+                basis_ref=f"O-2 determination {dimension} (fictional)",
+                basis_kind="documented_determination", obligation=dimension)
+        authority.evaluate(self.store, officer, profile_version_id=version_id,
+                           stream_category="INDUSTRIAL_COMMISSIONING")
+        return preparer, officer, pid, batch, rev
+
+    def test_health_release_marker_bumped(self):
+        status, body = self.call("GET", "/health")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["release"], "pr-22")
+
+    def test_fractional_window_days_refused_over_http(self):
+        officer_tok = self.dev_token(MEERA, "ORG-UTIL-DEMO")
+        _, _, pid, _, _ = self._seed()
+        status, body = self.call(
+            "POST", "/v1/followup-definitions",
+            {"project_id": pid, "code": "FU-HTTP22", "window_days": 2.5,
+             "definition_ref": "Approved (fictional)"},
+            token=officer_tok)
+        self.assertEqual(status, 422, body)
+
+    def test_bare_no_impact_refused_over_http(self):
+        preparer_tok = self.dev_token(ASHA, EPC_ORG)
+        _, officer, _, batch, rev = self._seed()
+        definition = followups.create_definition(
+            self.store, officer, project_id=batch["project_id"], code="FU-HTTP22B",
+            definition_ref="Approved (fictional)", window_days=7)
+        assignment = followups.assign_followup(
+            self.store, officer, batch_id=batch["id"],
+            definition_id=definition["id"], revision_id=rev)
+        status, body = self.call(
+            "POST", f"/v1/followup-assignments/{assignment['id']}/outcomes",
+            {"outcome_code": "NO_IMPACT"}, token=preparer_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "MISSING_BASIS")

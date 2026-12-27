@@ -16,7 +16,7 @@ class TestPr8Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-21")
+        self.assertEqual(body["release"], "pr-22")
 
     def test_split_mismatch_and_self_split_refused_over_http(self):
         token = self.dev_token(ASHA, EPC_ORG)

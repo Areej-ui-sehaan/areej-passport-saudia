@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from . import auth, cases
+from . import holds as holdsvc
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
@@ -53,19 +54,36 @@ def create_definition(store: Store, actor: Actor, *, project_id, code, title="",
         raise missing_basis("window_days or window_start/window_end")
     days = None
     if window_days is not None:
+        if isinstance(window_days, bool):
+            raise validation("window_days must be a positive integer.",
+                             field="window_days")
         try:
             days = int(window_days)
         except Exception:
-            raise validation("window_days must be an integer.")
+            raise validation("window_days must be a positive integer.",
+                             field="window_days")
+        if isinstance(window_days, float) and window_days != days:
+            raise validation("window_days must be a positive integer.",
+                             field="window_days")
         if days <= 0:
             raise validation("window_days must be positive.")
-    ws = iso_z(parse_instant(window_start, "window_start")) if window_start else None
-    we = iso_z(parse_instant(window_end, "window_end")) if window_end else None
+    _ws = holdsvc._bound_instant(window_start, "window_start")
+    ws = iso_z(_ws) if _ws else None
+    _we = holdsvc._bound_instant(window_end, "window_end", is_end=True)
+    we = iso_z(_we) if _we else None
     if ws and we and we <= ws:
         raise validation("window_end must follow window_start.")
-    existing = store.q1("SELECT id FROM followup_definitions WHERE project_id=? AND code=?",
+    auth.resolve_party_refs(store, approved_by_person, approved_by_org,
+                            person_field="approved_by_person",
+                            org_field="approved_by_org")
+    existing = store.q1("SELECT * FROM followup_definitions WHERE project_id=? AND code=?",
                         (project_id, str(code).strip()))
     if existing:
+        if (existing["window_days"] != days or existing["window_start"] != ws
+                or existing["window_end"] != we):
+            raise validation("A definition with this code already exists with "
+                             "a different window.", code="DEFINITION_CODE_CONFLICT",
+                             definition_id=existing["id"])
         return get_definition(store, actor, existing["id"])
     def_id = new_id("FLD")
     now = now_iso()
@@ -107,17 +125,41 @@ def assign_followup(store: Store, actor: Actor, *, batch_id, definition_id,
         raise validation("The follow-up definition belongs to another project.",
                          code="DEFINITION_PROJECT_MISMATCH")
     auth.check_action(store, actor, "followup_assign", project_id=batch["project_id"])
-    start = parse_instant(window_start, "window_start") if window_start else now_dt()
+    if revision_id:
+        rev = store.q1("SELECT id FROM batch_revisions WHERE id=? AND batch_id=?",
+                       (revision_id, batch_id))
+        if not rev:
+            raise concealed_not_found()
+    auth.resolve_party_refs(store, assignee_person_id, assignee_org_id,
+                            person_field="assignee_person_id",
+                            org_field="assignee_org_id")
+    def_start = parse_instant(definition["window_start"], "window_start") \
+        if definition.get("window_start") else None
+    def_end = parse_instant(definition["window_end"], "window_end") \
+        if definition.get("window_end") else None
+    def_days = int(definition["window_days"]) if definition.get("window_days") else None
+    if window_start:
+        start = holdsvc._bound_instant(window_start, "window_start")
+    elif def_start:
+        start = def_start
+    else:
+        start = now_dt()
     if window_end:
-        end = parse_instant(window_end, "window_end")
-    elif definition.get("window_days"):
-        end = start + timedelta(days=int(definition["window_days"]))
-    elif definition.get("window_end"):
-        end = parse_instant(definition["window_end"], "window_end")
+        end = holdsvc._bound_instant(window_end, "window_end", is_end=True)
+    elif def_days:
+        end = start + timedelta(days=def_days)
+    elif def_end:
+        end = def_end
     else:
         raise missing_basis("window_end")
     if end <= start:
         raise validation("window_end must follow window_start.")
+    if def_start and def_end and (start < def_start or end > def_end):
+        raise validation("Assignment window lies outside the definition's "
+                         "approved window.", code="WINDOW_OUTSIDE_DEFINITION")
+    if def_days and (end - start) > timedelta(days=def_days):
+        raise validation("Assignment window exceeds the definition window.",
+                         code="WINDOW_EXCEEDS_DEFINITION")
     assign_id = new_id("FLA")
     with store.tx() as conn:
         conn.execute(
@@ -148,13 +190,35 @@ def record_outcome(store: Store, actor: Actor, assignment_id, *, outcome_code,
     code = (outcome_code or "").strip().upper()
     if code not in OUTCOME_LABELS:
         raise validation("outcome_code is not recognised.", allowed=sorted(OUTCOME_LABELS))
+    if code in {"NO_IMPACT", "IMPACT_OBSERVED"}:
+        # Positive claims carry their basis (ADR 27): absence of a report
+        # is Unknown, and a bare assertion must not state "No impact".
+        if not (coverage_text and str(coverage_text).strip()):
+            raise missing_basis("coverage_text for a positive outcome claim")
+        if not (source_ref and str(source_ref).strip()):
+            raise missing_basis("source_ref for a positive outcome claim")
+    if reviewer_person_id:
+        auth.resolve_party_refs(store, reviewer_person_id, None,
+                                person_field="reviewer_person_id",
+                                org_field="reviewer_org_id")
     if correction_of_id:
         prev = store.q1("SELECT * FROM followup_outcomes WHERE id=? AND assignment_id=?",
                         (correction_of_id, assignment_id))
         if not prev:
             raise validation("correction_of_id does not belong to this assignment.",
                              code="CORRECTION_TARGET_MISMATCH")
-    when = parse_instant(reported_at, "reported_at") if reported_at else now_dt()
+    else:
+        prior = store.q1("SELECT COUNT(*) AS n FROM followup_outcomes "
+                         "WHERE assignment_id=?", (assignment_id,))["n"]
+        if prior:
+            raise validation("A further outcome must correct the current one "
+                             "via correction_of_id, preserving the history.",
+                             code="CORRECTION_REQUIRED")
+    when = holdsvc._bound_instant(reported_at, "reported_at") or now_dt()
+    if when > now_dt() + timedelta(seconds=60):
+        raise validation("reported_at is in the future; outcomes record "
+                         "reported observations, not plans.",
+                         code="OUTCOME_IN_FUTURE", field="reported_at")
     outcome_id = new_id("FLO")
     with store.tx() as conn:
         conn.execute(
@@ -181,6 +245,14 @@ def _derived_outcome(store: Store, assignment) -> dict:
     outcomes = [dict(r) for r in store.q(
         "SELECT * FROM followup_outcomes WHERE assignment_id=? ORDER BY created_at, rowid",
         (assignment["id"],))]
+    # Recorded testimony wins over derivation (ADR 27); derivation only
+    # fills absence — and never manufactures NO_IMPACT.
+    if outcomes:
+        current = outcomes[-1]
+        return {"outcome_code": current["outcome_code"],
+                "outcome_label": current["outcome_label"],
+                "basis": "latest_reported_outcome",
+                "outcome_id": current["id"]}
     exec_count = store.q1("SELECT COUNT(*) AS n FROM execution_reports WHERE batch_id=?",
                           (assignment["batch_id"],))["n"]
     if exec_count == 0:
@@ -192,18 +264,12 @@ def _derived_outcome(store: Store, assignment) -> dict:
             f"SELECT id, intent FROM decisions WHERE verification_status='verified' "
             f"AND intent IN ('REFUSAL','DIVERSION') AND revision_id IN "
             f"(SELECT id FROM batch_revisions WHERE batch_id=?) {rev_clause} "
-            f"ORDER BY verified_at DESC, id DESC LIMIT 1", params)
+            f"ORDER BY verified_at DESC, rowid DESC LIMIT 1", params)
         if declined:
             return {"outcome_code": "NO_EXPOSURE",
                     "outcome_label": NO_EXPOSURE_LABEL,
                     "basis": "verified_declined_decision_and_zero_executions",
                     "decision_id": declined["id"]}
-    if outcomes:
-        current = outcomes[-1]
-        return {"outcome_code": current["outcome_code"],
-                "outcome_label": current["outcome_label"],
-                "basis": "latest_reported_outcome",
-                "outcome_id": current["id"]}
     return {"outcome_code": "UNKNOWN", "outcome_label": UNKNOWN_LABEL,
             "basis": "missing_report"}
 
