@@ -15,9 +15,10 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import (actuals, auth, authority, cases, closeout, custody, disputes, evidence,
-               escalation, followups, holds, native_evidence, policies, projects, reviews,
-               signing, status as statussvc, submissions, transport)
+from . import (actuals, auth, authority, cases, closeout, custody, disclosure, disputes,
+               evidence, escalation, exit_delivery, export_package, followups, holds,
+               native_evidence, policies, projects, retention, reviews, signing,
+               status as statussvc, submissions, transport, verify as verifiersvc)
 from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
@@ -25,6 +26,7 @@ from .http_pr07 import Pr07Handlers
 from .http_pr08 import Pr08Handlers
 from .http_pr09 import Pr09Handlers
 from .http_pr10 import Pr10Handlers
+from .http_pr24 import Pr24Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -37,7 +39,7 @@ def dev_mode_enabled() -> bool:
 
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
-             Pr09Handlers, Pr10Handlers):
+             Pr09Handlers, Pr10Handlers, Pr24Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -318,10 +320,58 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/disputes/{dispute_id}/counterstatement", self.record_counterstatement)
         r("POST", "/v1/disputes/{dispute_id}/assign-reviewer", self.assign_dispute_reviewer)
         r("POST", "/v1/disputes/{dispute_id}/resolve", self.resolve_dispute)
+        # PR-24..PR-28 evidence access and disclosure (PRD 10 / 16 / 23).
+        r("POST", "/v1/projects/{project_id}/exports", self.build_export)
+        r("GET", "/v1/projects/{project_id}/exports", self.list_exports)
+        r("GET", "/v1/exports/{package_id}", self.get_export)
+        r("GET", "/v1/exports/{package_id}/bundle", self.export_bundle)
+        r("POST", "/v1/exports/{package_id}/verify", self.verify_export)
+        r("GET", "/v1/exports/{package_id}/verifications",
+          self.list_export_verifications)
+        r("POST", "/v1/exports/{package_id}/disclosure-reviews",
+          self.request_disclosure)
+        r("GET", "/v1/exports/{package_id}/disclosure-reviews",
+          self.list_disclosure_reviews)
+        r("POST", "/v1/disclosure-reviews/{review_id}/decision",
+          self.decide_disclosure)
+        r("POST", "/v1/disclosure-reviews/{review_id}/derivative",
+          self.build_derivative)
+        r("GET", "/v1/projects/{project_id}/field-classifications",
+          self.list_field_classifications)
+        r("POST", "/v1/projects/{project_id}/field-classifications",
+          self.define_field_classification)
+        r("POST", "/v1/projects/{project_id}/retention-schedules",
+          self.define_retention_schedule)
+        r("GET", "/v1/projects/{project_id}/retention-schedules",
+          self.list_retention_schedules)
+        r("GET", "/v1/batches/{batch_id}/retention-obligations",
+          self.retention_obligations)
+        r("POST", "/v1/projects/{project_id}/preservation-holds",
+          self.place_preservation_hold)
+        r("GET", "/v1/projects/{project_id}/preservation-holds",
+          self.list_preservation_holds)
+        r("POST", "/v1/preservation-holds/{hold_id}/release",
+          self.release_preservation_hold)
+        r("POST", "/v1/batches/{batch_id}/disposition-requests",
+          self.request_disposition)
+        r("GET", "/v1/batches/{batch_id}/disposition-requests",
+          self.list_dispositions)
+        r("GET", "/v1/batches/{batch_id}/retrieval", self.retrieve_records)
+        r("POST", "/v1/projects/{project_id}/exit-deliveries",
+          self.create_exit_delivery)
+        r("GET", "/v1/projects/{project_id}/exit-deliveries",
+          self.list_exit_deliveries)
+        r("GET", "/v1/exit-deliveries/{delivery_id}", self.get_exit_delivery)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/accept",
+          self.accept_exit_delivery)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/deactivate",
+          self.deactivate_exit_account)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/verify",
+          self.verify_exit_delivery)
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-23",
+        return 200, {"status": "ok", "release": "pr-28",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

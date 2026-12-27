@@ -687,7 +687,9 @@ from .schema_pr10 import DECISION_COLUMNS
 from .schema_pr11 import CHECK_RUN_COLUMNS
 from .schema_pr13 import SUBMISSION_COLUMNS
 from .schema_pr21 import CLOSEOUT_RUN_COLUMNS
+from .schema_pr24 import PR24_COLUMNS, PR24_SCHEMA
 
+SCHEMA += PR24_SCHEMA
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
 SCHEMA += PR07_SCHEMA
@@ -717,6 +719,8 @@ class Store:
         self._ensure_columns("check_runs", CHECK_RUN_COLUMNS)
         self._ensure_columns("submissions", SUBMISSION_COLUMNS)
         self._ensure_columns("closeout_runs", CLOSEOUT_RUN_COLUMNS)
+        for table, columns in PR24_COLUMNS.items():
+            self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):
         """Additive, idempotent column migration (ADR 11).  ``table`` and
