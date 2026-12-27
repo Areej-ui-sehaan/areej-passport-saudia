@@ -40,3 +40,11 @@ missing destination evidence leaves the trip open.
   retried delivery integration cannot inflate the ledger.
 - Open trips are surfaced explicitly, so a missing destination proof degrades
   gracefully (trip flagged, balance marked tentative) instead of silently closing.
+
+**Extension (PR-36).** The identity above is unchanged and A17 still asserts it.
+What PR-36 added is the *custody* the PRD's event table names: proposals that
+reserve without moving, gate-out evidence (challan, custodian, destination),
+receipts that are the receiver's own record, destination proofs as separate rows
+that can arrive later, rejection dispositions, typed waste documents and a
+custody ledger that names unresolved material as unexplained. See ADR 50
+(`50-custody-is-a-place-not-an-absence.md`) and `docs/pr-36.md`.

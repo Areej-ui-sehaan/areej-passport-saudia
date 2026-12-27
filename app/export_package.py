@@ -370,6 +370,16 @@ def _collect_case(store: Store, project: dict, project_id: str, batch_id,
             cons["waste_documents"] = q(
                 "waste_documents", "SELECT * FROM waste_documents WHERE consignment_id=?"
                                    " ORDER BY id", (cons["id"],))
+            # PR-36: the receiver's own record, without which a receipt closes
+            # nothing, belongs in the package beside the receipt it proves.
+            cons["destination_proofs"] = q(
+                "consignment_proofs", "SELECT * FROM consignment_proofs WHERE "
+                                      "consignment_id=? ORDER BY created_at, id",
+                (cons["id"],))
+            cons["rejection_dispositions"] = q(
+                "rejection_dispositions", "SELECT * FROM rejection_dispositions WHERE "
+                                          "consignment_id=? ORDER BY created_at, id",
+                (cons["id"],))
         holds_rows = q("holds", "SELECT * FROM holds WHERE batch_id=? ORDER BY id",
                        (batch["id"],))
         hold_ids = [h["id"] for h in holds_rows]
