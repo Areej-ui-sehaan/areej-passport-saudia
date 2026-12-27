@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from . import (actuals, auth, authority, cases, followups, holds, native_evidence,
+from . import (actuals, auth, authority, cases, closeout, followups, holds, native_evidence,
                policies, projects, signing, transport)
 from .db import Store
 from .util import new_id, now_dt, now_iso
@@ -318,7 +318,7 @@ def seed_demo(store: Store) -> dict:
         quantity_raw="700 L", quantity_basis="Tank gauge (fictional)",
         operator_ref="Shift operator (fictional)", receiving_point="T-9",
         source_ref="GAUGE-RETAINED-DEMO (fictional)")
-    actuals.create_closeout(
+    closeout.create_closeout(
         store, officer, batch["id"], revision_id=seed_rev,
         tolerance_litres_raw="500 L",
         tolerance_basis_ref="Demo tolerance basis (fictional)")

@@ -4,7 +4,7 @@ stays a thin registration/transport layer; Router inherits these methods.
 """
 from __future__ import annotations
 
-from . import actuals, disputes, escalation, followups, holds, status as statussvc
+from . import actuals, closeout, disputes, escalation, followups, holds, status as statussvc
 from .errors import validation
 
 
@@ -198,7 +198,7 @@ class Iter6Handlers:
             outcome_ref=body.get("outcome_ref") or "", note=body.get("note") or "")
 
     def create_closeout(self, actor, params, query, body):
-        return 201, actuals.create_closeout(
+        return 201, closeout.create_closeout(
             self.store, actor, params["batch_id"],
             revision_id=body.get("revision_id"),
             tolerance_litres_raw=body.get("tolerance_litres_raw"),
