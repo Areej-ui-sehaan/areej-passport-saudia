@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 970 automated tests
+python3 -m unittest discover -s tests -v          # 1009 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -378,6 +378,35 @@ python3 -m app.authority instruments            # six-dimension scope + validity
 python3 -m app.authority scope                  # route assessment, dimension by dimension
 python3 -m app.authority determine INS-… --basis-ref "Determination …"   # the A14 cure
 python3 -m app.authority history INS-…          # the supersession chain
+```
+
+## Implementation — PR 34: Route obligations (three dimensions, three supports)
+
+[docs/pr-34.md](docs/pr-34.md) describes PRD §06/§32's route-obligation row and
+A15. Site, network and destination are evaluated independently — each with its
+own `outcome`, `mode`, `reasons` and `supports[]` — and three kinds of support are
+kept apart rather than folded into one "satisfied": an instrument-backed finding;
+a **standing basis** that covers a class of events inside its own validity window
+(`STANDING_BASIS_UNVERIFIED`, `STANDING_BASIS_OUT_OF_WINDOW`,
+`DOCUMENT_SCOPE_MISMATCH`); and an **event-specific decision** that covers
+exactly one event and may refuse it (`EVENT_REFERENCE_REQUIRED`,
+`EVENT_DECISION_OTHER_EVENT`, `EVENT_SPECIFIC_REFUSAL`). A refusal outranks a
+standing basis for that event but never a prohibition. A **verified
+inapplicability** is a finding plus a second officer's confirmation
+(`INAPPLICABILITY_UNVERIFIED` until then; `403 VERIFIER_MUST_DIFFER` if the
+recorder tries), through the new `finding_verify` action held by the decision
+officer and the records officer. A verified prohibition forces `HELD` over any
+positive reply, and the reasons of that reply are preserved beside it — missing
+baselines are now named for every dimension whatever the overall status. The
+seeded pilot carries A15 as written: membership, connection and a domestic-STP
+order with no industrial scope, staying `REVIEW_REQUIRED`, alongside a standing
+basis recorded but not verified, an event decision for one fictional event and an
+inapplicability awaiting its second officer
+([docs/pr-34.md](docs/pr-34.md), ADR 48).
+
+```bash
+python3 -m app.authority scope                              # three dimensions + supports + every reason
+python3 -m app.authority scope --event-ref "EVT-DEMO-1 (fictional)"   # one event's decision applies
 ```
 
 ## Repository contents

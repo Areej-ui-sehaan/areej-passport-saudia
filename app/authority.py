@@ -45,6 +45,10 @@ TRANSITION_STATES = {"none", "renewal_pending", "appeal_pending", "unresolved"}
 BASIS_KINDS = {"source_text", "documented_determination", "issuer_clarification",
                "statutory_rule"}
 SCOPE_DIMENSIONS = ("jurisdiction", "holder", "parcel", "phase", "point", "stream")
+OBLIGATIONS = ("site", "network", "destination")
+SUPPORT_MODES = ("RECORDED_BASIS", "VERIFIED_INAPPLICABLE", "STANDING_BASIS",
+                 "EVENT_SPECIFIC_DECISION", "EXEMPTION")
+EVENT_OUTCOMES = ("accepted", "refused")
 DEFAULT_JURISDICTION = "IN-MH (fictional)"
 
 
@@ -588,7 +592,9 @@ def record_finding(store: Store, actor: Actor, *, profile_version_id, decision,
 
 def record_evidence_doc(store: Store, actor: Actor, *, profile_version_id, kind,
                         issuer_ref="", source_ref="", phase="", point_ref="",
-                        stream_category="", verified=False) -> dict:
+                        stream_category="", verified=False, obligation="",
+                        event_ref="", event_class="", event_outcome="",
+                        valid_from=None, valid_to=None) -> dict:
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
     if not version:
@@ -597,17 +603,157 @@ def record_evidence_doc(store: Store, actor: Actor, *, profile_version_id, kind,
     check_action(store, actor, "instrument_record", project_id=profile["project_id"])
     if kind not in EVIDENCE_KINDS:
         raise validation("kind is not recognised.", allowed=sorted(EVIDENCE_KINDS))
+    if obligation and obligation not in OBLIGATIONS:
+        raise validation("obligation must be site, network or destination.",
+                         allowed=list(OBLIGATIONS))
+    outcome = str(event_outcome or "").strip().lower()
+    if outcome and outcome not in EVENT_OUTCOMES:
+        raise validation("event_outcome must be accepted or refused.",
+                         allowed=list(EVENT_OUTCOMES))
+    if kind == "event_decision":
+        if not str(event_ref or "").strip():
+            raise ApiError(422, "EVENT_DECISION_REQUIRES_EVENT",
+                           "An event-specific decision must name the event it "
+                           "decides; a decision about 'an event' decides nothing.",
+                           next_actions=["NAME_THE_EVENT"])
+        if not outcome:
+            raise ApiError(422, "EVENT_DECISION_REQUIRES_OUTCOME",
+                           "An event-specific decision must record whether the "
+                           "event was accepted or refused.",
+                           allowed=list(EVENT_OUTCOMES),
+                           next_actions=["RECORD_THE_OUTCOME"])
+    elif event_ref or outcome:
+        raise ApiError(422, "EVENT_FIELDS_WITHOUT_EVENT_DECISION",
+                       "Only an event-specific decision carries an event and an "
+                       "outcome; this document kind speaks to a class or a scope.")
+    eff_from = parse_date(valid_from, "valid_from") if valid_from else None
+    eff_to = parse_date(valid_to, "valid_to") if valid_to else None
+    if eff_from and eff_to and eff_to < eff_from:
+        raise ApiError(422, "VALIDITY_WINDOW_INVALID",
+                       "The document's validity ends before it begins.",
+                       valid_from=str(eff_from), valid_to=str(eff_to))
     doc_id = new_id("DOC")
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO evidence_docs(id,profile_version_id,kind,issuer_ref,source_ref,"
-            "phase,point_ref,stream_category,verified,verified_by,recorded_by,created_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "phase,point_ref,stream_category,verified,verified_by,recorded_by,created_at,"
+            "obligation,event_ref,event_class,event_outcome,valid_from,valid_to,"
+            "verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (doc_id, profile_version_id, kind, issuer_ref or "", source_ref or "",
              phase or "", point_ref or "", stream_category or "",
              1 if verified else 0, actor.person_id if verified else None,
-             actor.person_id, now_iso()))
+             actor.person_id, now_iso(), obligation or "",
+             str(event_ref or "").strip(), event_class or "", outcome,
+             str(eff_from) if eff_from else None,
+             str(eff_to) if eff_to else None,
+             now_iso() if verified else None))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=profile["project_id"],
+                           actor_person_id=actor.person_id,
+                           action="EVIDENCE_DOC_RECORDED", entity_type="evidence_doc",
+                           entity_id=doc_id,
+                           payload={"kind": kind, "obligation": obligation or None,
+                                    "event_ref": str(event_ref or "").strip() or None,
+                                    "event_outcome": outcome or None,
+                                    "verified": bool(verified)})
     return dict(store.q1("SELECT * FROM evidence_docs WHERE id=?", (doc_id,)))
+
+
+def _evidence_doc_or_404(store: Store, actor: Actor, doc_id) -> dict:
+    row = store.q1("SELECT * FROM evidence_docs WHERE id=?", (doc_id,))
+    if not row:
+        raise concealed_not_found()
+    if row["profile_version_id"]:
+        version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                           (row["profile_version_id"],))
+        if version:
+            _profile_or_404(store, actor, version["profile_id"])
+    return dict(row)
+
+
+def verify_evidence_doc(store: Store, actor: Actor, doc_id, *,
+                        note="") -> dict:
+    """Verify a standing basis or an event decision (PR-34).
+
+    The recorder may not verify their own document: the pilot's whole posture is
+    that evidence is read by someone who did not assemble it.
+    """
+    doc = _evidence_doc_or_404(store, actor, doc_id)
+    version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                       (doc["profile_version_id"],)) if doc["profile_version_id"] else None
+    profile = _profile_or_404(store, actor, version["profile_id"]) if version else None
+    check_action(store, actor, "finding_verify",
+                 project_id=profile["project_id"] if profile else None)
+    if doc["verified"]:
+        raise ApiError(409, "ALREADY_VERIFIED",
+                       "That document is already verified.",
+                       evidence_doc_id=doc["id"], verified_by=doc["verified_by"])
+    if actor.person_id == doc["recorded_by"]:
+        raise ApiError(403, "VERIFIER_MUST_DIFFER",
+                       "The recorder cannot verify their own evidence; an "
+                       "independent officer must read it.",
+                       next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    now = now_iso()
+    with store.tx() as conn:
+        conn.execute(
+            "UPDATE evidence_docs SET verified=1, verified_by=?, verified_at=? "
+            "WHERE id=?", (actor.person_id, now, doc["id"]))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=profile["project_id"] if profile else None,
+                           actor_person_id=actor.person_id,
+                           action="EVIDENCE_DOC_VERIFIED", entity_type="evidence_doc",
+                           entity_id=doc["id"],
+                           payload={"kind": doc["kind"], "note": note or ""})
+    out = dict(store.q1("SELECT * FROM evidence_docs WHERE id=?", (doc["id"],)))
+    out["verification_note"] = note or ""
+    return out
+
+
+def verify_inapplicability(store: Store, actor: Actor, finding_id, *,
+                           note="") -> dict:
+    """A verified inapplicability is a finding plus an independent check.
+
+    The reviewer who recorded "this obligation does not arise here" is not the
+    officer who verifies it, exactly as with a decision (PR-16) or a withdrawal
+    (§01): one person's reading of the law is not a verified reading.
+    """
+    row = store.q1("SELECT * FROM scope_findings WHERE id=?", (finding_id,))
+    if not row:
+        raise concealed_not_found()
+    finding = dict(row)
+    version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
+                       (finding["profile_version_id"],))
+    if not version:
+        raise concealed_not_found()
+    profile = _profile_or_404(store, actor, version["profile_id"])
+    check_action(store, actor, "finding_verify", project_id=profile["project_id"])
+    if finding["decision"] != "verified_inapplicable":
+        raise ApiError(422, "NOT_AN_INAPPLICABILITY_FINDING",
+                       "Only a verified-inapplicability finding can be verified.",
+                       decision=finding["decision"])
+    if finding["verification_status"] == "verified":
+        raise ApiError(409, "ALREADY_VERIFIED",
+                       "That inapplicability is already verified.",
+                       verified_by=finding["verified_by"])
+    if actor.person_id == finding["reviewer_person_id"]:
+        raise ApiError(403, "VERIFIER_MUST_DIFFER",
+                       "The reviewer who recorded the inapplicability cannot "
+                       "verify it; an independent officer must confirm it.",
+                       next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    now = now_iso()
+    with store.tx() as conn:
+        conn.execute(
+            "UPDATE scope_findings SET verification_status='verified',"
+            " verified_by=?, verified_at=?, verification_note=? WHERE id=?",
+            (actor.person_id, now, note or "", finding["id"]))
+        store.append_event(conn, organisation_id=actor.acting_org_id,
+                           project_id=profile["project_id"],
+                           actor_person_id=actor.person_id,
+                           action="SCOPE_INAPPLICABILITY_VERIFIED",
+                           entity_type="scope_finding", entity_id=finding["id"],
+                           payload={"obligation": finding["obligation"] or None,
+                                    "note": note or ""})
+    return dict(store.q1("SELECT * FROM scope_findings WHERE id=?", (finding["id"],)))
 
 
 # -------------------------------------------------------------- evaluator --
@@ -754,7 +900,7 @@ def record_scope_determination(store: Store, actor: Actor, *, profile_version_id
 
 def evaluate(store: Store, actor: Actor, *, profile_version_id,
              stream_category="", jurisdiction="", holder_org_id=None,
-             parcel_ref=""):
+             parcel_ref="", event_ref=""):
     """PR-33/PR-34: evaluate site / network / destination obligations
     independently.  A verified prohibition forces HELD overall.
 
@@ -796,8 +942,9 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
     for f in findings:
         by_instrument.setdefault(f["instrument_id"], []).append(f)
 
-    dimensions = {d: {"outcome": "UNKNOWN", "mode": None, "reasons": []}
-                  for d in ("site", "network", "destination")}
+    dimensions = {d: {"outcome": "UNKNOWN", "mode": None, "reasons": [],
+                      "supports": []}
+                  for d in OBLIGATIONS}
     all_reasons = []
     if interval_reason:
         all_reasons.append({"code": interval_reason,
@@ -841,6 +988,17 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
             dim = f["obligation"] or (DIMENSION_BY_INSTRUMENT.get(inst["instrument_type"]) if inst else None)
             if dim not in dimensions:
                 continue
+            if f["decision"] == "verified_inapplicable" and \
+                    str(f.get("verification_status") or "recorded") != "verified":
+                # A reviewer's reading that the obligation does not arise is a
+                # claim until a second officer confirms it (PR-34).
+                dimensions[dim]["reasons"].append("INAPPLICABILITY_UNVERIFIED")
+                all_reasons.append({
+                    "code": "INAPPLICABILITY_UNVERIFIED", "dimension": dim,
+                    "source": f["id"],
+                    "message": "A recorded inapplicability is not yet verified by "
+                               "an independent officer; it proves nothing yet."})
+                continue
             ok_scope, scope_reasons = _scope_matches(f, profile, version, stream_category)
             if not ok_scope:
                 for code in scope_reasons:
@@ -882,6 +1040,10 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
             else:
                 mode = "RECORDED_BASIS"
             satisfied_modes[dim].append(mode)
+            dimensions[dim]["supports"].append(
+                {"mode": mode, "source": f["id"], "source_kind": "scope_finding",
+                 "verified": (True if mode != "VERIFIED_INAPPLICABLE"
+                              else True)})
         elif f["decision"] == "unresolved":
             dim = f["obligation"] or None
             code = "SCOPE_UNRESOLVED"
@@ -900,18 +1062,87 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
             for dim in dimensions.values():
                 dim["reasons"].append("CONFLICTING_FINDINGS")
 
-    # --- document-backed destination/network proofs ---
+    # --- documents: a standing basis, an event decision, kept apart (PR-34) --
+    # A standing basis speaks to a class of events and has its own window; an
+    # event-specific decision speaks to exactly one event and can accept or
+    # refuse it.  Neither is inferred from the other, and neither counts until
+    # it is verified.
+    refusals = {}
     for doc in docs:
+        if doc["kind"] not in {"standing_basis", "event_decision"}:
+            continue
+        dim = doc["obligation"] or "destination"
+        if dim not in dimensions:
+            all_reasons.append({
+                "code": "EVIDENCE_OBLIGATION_UNKNOWN", "dimension": None,
+                "source": doc["id"],
+                "message": "The document names an obligation that is not in "
+                           "scope of this assessment."})
+            continue
         if not doc["verified"]:
+            code = ("STANDING_BASIS_UNVERIFIED" if doc["kind"] == "standing_basis"
+                    else "EVENT_DECISION_UNVERIFIED")
+            dimensions[dim]["reasons"].append(code)
+            all_reasons.append({
+                "code": code, "dimension": dim, "source": doc["id"],
+                "message": "The document is recorded but not verified; it is "
+                           "evidence of a claim, not of an acceptance."})
             continue
         scoped = (doc["point_ref"] in ("", version["receiving_point"]) and
                   doc["phase"] in ("", profile["phase"]) and
                   doc["stream_category"] in ("", stream_category))
-        if doc["kind"] in {"standing_basis", "event_decision"} and scoped and \
-                doc["stream_category"] == stream_category and stream_category:
-            dim = "destination"
-            satisfied_modes[dim].append(
-                "STANDING_BASIS" if doc["kind"] == "standing_basis" else "EVENT_SPECIFIC_DECISION")
+        if not scoped:
+            dimensions[dim]["reasons"].append("DOCUMENT_SCOPE_MISMATCH")
+            all_reasons.append({
+                "code": "DOCUMENT_SCOPE_MISMATCH", "dimension": dim,
+                "source": doc["id"],
+                "message": "The document does not cover this point, phase or stream."})
+            continue
+        if doc["kind"] == "standing_basis":
+            window_from = doc.get("valid_from")
+            window_to = doc.get("valid_to")
+            if (window_from and now.date() < parse_date(window_from, "valid_from")) or \
+                    (window_to and now.date() > parse_date(window_to, "valid_to")):
+                dimensions[dim]["reasons"].append("STANDING_BASIS_OUT_OF_WINDOW")
+                all_reasons.append({
+                    "code": "STANDING_BASIS_OUT_OF_WINDOW", "dimension": dim,
+                    "source": doc["id"],
+                    "message": "The standing basis does not cover today's date."})
+                continue
+            satisfied_modes[dim].append("STANDING_BASIS")
+            dimensions[dim]["supports"].append(
+                {"mode": "STANDING_BASIS", "source": doc["id"],
+                 "source_kind": "evidence_doc",
+                 "event_class": doc.get("event_class") or ""})
+            continue
+        # An event-specific decision covers one event only.
+        if not event_ref:
+            dimensions[dim]["reasons"].append("EVENT_REFERENCE_REQUIRED")
+            all_reasons.append({
+                "code": "EVENT_REFERENCE_REQUIRED", "dimension": dim,
+                "source": doc["id"],
+                "message": "An event-specific decision cannot be applied to an "
+                           "assessment that names no event."})
+            continue
+        if str(doc["event_ref"]).strip() != str(event_ref).strip():
+            dimensions[dim]["reasons"].append("EVENT_DECISION_OTHER_EVENT")
+            all_reasons.append({
+                "code": "EVENT_DECISION_OTHER_EVENT", "dimension": dim,
+                "source": doc["id"],
+                "message": "The event decision is about a different event; it "
+                           "cannot be relied on for this one."})
+            continue
+        if str(doc["event_outcome"]).strip() == "refused":
+            refusals.setdefault(dim, []).append(doc["id"])
+            all_reasons.append({
+                "code": "EVENT_SPECIFIC_REFUSAL", "dimension": dim,
+                "source": doc["id"],
+                "message": "The destination's own decision refuses this event."})
+            continue
+        satisfied_modes[dim].append("EVENT_SPECIFIC_DECISION")
+        dimensions[dim]["supports"].append(
+            {"mode": "EVENT_SPECIFIC_DECISION", "source": doc["id"],
+             "source_kind": "evidence_doc", "event_ref": doc["event_ref"]})
 
     # Insufficient documents named precisely (A15).
     insufficient = {"membership": ("destination", "MEMBERSHIP_NOT_STREAM_ACCEPTANCE"),
@@ -928,25 +1159,41 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
             if dim:
                 dimensions[dim]["reasons"].append(code)
 
+    # An event-specific refusal outranks a standing basis (the class covers the
+    # event; the destination's own decision refuses *this* one), but never
+    # outranks a verified prohibition.
+    for dim, doc_ids in refusals.items():
+        if dimensions[dim]["outcome"] != "PROHIBITED":
+            dimensions[dim]["outcome"] = "REFUSED"
+            dimensions[dim]["mode"] = "EVENT_SPECIFIC_REFUSAL"
+            dimensions[dim]["reasons"].append("EVENT_SPECIFIC_REFUSAL")
+
     for dim, modes in satisfied_modes.items():
-        if modes and dimensions[dim]["outcome"] != "PROHIBITED":
+        if modes and dimensions[dim]["outcome"] not in {"PROHIBITED", "REFUSED"}:
             if "CONFLICTING_FINDINGS" in dimensions[dim]["reasons"]:
                 dimensions[dim]["outcome"] = "UNKNOWN"
             else:
                 dimensions[dim]["outcome"] = "SATISFIED"
                 dimensions[dim]["mode"] = modes[0]
 
+    refused_dims = [d for d, info in dimensions.items()
+                    if info["outcome"] == "REFUSED"]
+    # A dimension with nothing recorded against it is named, whatever the
+    # overall status: under HELD the reasons of the positive reply are kept
+    # beside the restriction, not replaced by it (A15).
+    for name, d in dimensions.items():
+        if d["outcome"] in {"UNKNOWN", "REFUSED"} and not d["reasons"]:
+            d["reasons"].append(f"{name.upper()}_BASIS_MISSING")
+            all_reasons.append({"code": f"{name.upper()}_BASIS_MISSING",
+                                "dimension": name,
+                                "message": f"No recorded basis proves the "
+                                           f"{name} obligation."})
     if prohibited:
         overall = "HELD"
     elif all(d["outcome"] == "SATISFIED" for d in dimensions.values()):
         overall = "REQUIREMENTS_RECORDED"
     else:
         overall = "REVIEW_REQUIRED"
-        for name, d in dimensions.items():
-            if d["outcome"] == "UNKNOWN" and not d["reasons"]:
-                d["reasons"].append(f"{name.upper()}_BASIS_MISSING")
-                all_reasons.append({"code": f"{name.upper()}_BASIS_MISSING", "dimension": name,
-                                    "message": f"No recorded basis proves the {name} obligation."})
 
     instrument_states = []
     for inst_id, inst in instruments.items():
@@ -978,7 +1225,8 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
                            entity_id=assessment_id,
                            payload={"status": overall, "stream_category": stream_category,
                                     "profile_version_id": profile_version_id,
-                                    "jurisdiction": jurisdiction})
+                                    "jurisdiction": jurisdiction,
+                                    "event_ref": event_ref or ""})
     return {
         "assessment_id": assessment_id, "profile_version_id": profile_version_id,
         "profile_id": profile["id"], "status": overall,
@@ -986,6 +1234,10 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
                     "discharge permission, consent or filing."),
         "dimensions": dimensions, "reasons": all_reasons,
         "instruments": instrument_states,
+        "event_ref": event_ref or "",
+        "supports": {d: [s["mode"] for s in info["supports"]]
+                     for d, info in dimensions.items()},
+        "refused_dimensions": refused_dims,
         "jurisdiction": jurisdiction or (
             version["jurisdiction"] if "jurisdiction" in version.keys() else ""),
         "evaluator_version": EVALUATOR_VERSION, "assessed_at": now_iso(),
@@ -1071,6 +1323,7 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised by the CLI tests
     parser.add_argument("--db", default="data/pilot.db")
     parser.add_argument("--profile-version", default=None)
     parser.add_argument("--stream", default="INDUSTRIAL_COMMISSIONING")
+    parser.add_argument("--event-ref", default="")
     parser.add_argument("--basis-ref", default="")
     parser.add_argument("--transition-ref", default="")
     parser.add_argument("--obligation", default="site")
@@ -1100,7 +1353,8 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised by the CLI tests
                                       stream_category=args.stream)
         elif args.command == "scope":
             out = evaluate(store, actor, profile_version_id=vid,
-                           stream_category=args.stream)
+                           stream_category=args.stream,
+                           event_ref=args.event_ref)
         elif args.command == "determine":
             out = record_scope_determination(
                 store, actor, profile_version_id=vid,
@@ -1153,9 +1407,12 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised by the CLI tests
         print("result:", out["state"],
               f"({out['unresolved_count']} instrument(s) not established)")
         return 0 if out["state"] == "SCOPE_RECORDED" else 3
-    print(f"status: {out['status']}")
+    print(f"status: {out['status']}"
+          + (f"  (event {out['event_ref']})" if out.get("event_ref") else ""))
     for dim, info in out["dimensions"].items():
-        print(f"  {dim:<12} {info['outcome']:<10} {info['mode'] or ''}")
+        supports = ", ".join(s["mode"] for s in info.get("supports", []))
+        print(f"  {dim:<12} {info['outcome']:<10} {info['mode'] or '':<22} "
+              f"supports: {supports or 'none'}")
     for reason in out["reasons"]:
         print(f"  reason {reason['code']}"
               + (f" ({reason['dimension']})" if reason.get("dimension") else ""))

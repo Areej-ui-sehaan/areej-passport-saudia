@@ -162,6 +162,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/findings", self.record_finding)
         r("POST", "/v1/scope-determinations", self.record_scope_determination_route)
         r("POST", "/v1/evidence-docs", self.record_evidence_doc)
+        r("POST", "/v1/evidence-docs/{doc_id}/verify", self.verify_evidence_doc_route)
+        r("POST", "/v1/findings/{finding_id}/verify-inapplicability",
+          self.verify_inapplicability_route)
         r("POST", "/v1/assessments", self.run_assessment)
         r("GET", "/v1/assessments", self.list_assessments)
         r("GET", "/v1/search", self.search)
@@ -744,8 +747,18 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         return 201, authority.record_evidence_doc(self.store, actor, **{
             k: body.get(k) for k in
             ("profile_version_id", "kind", "issuer_ref", "source_ref", "phase",
-             "point_ref", "stream_category") if body.get(k) is not None} |
+             "point_ref", "stream_category", "obligation", "event_ref",
+             "event_class", "event_outcome", "valid_from", "valid_to")
+            if body.get(k) is not None} |
             {"verified": bool(body.get("verified", False))})
+
+    def verify_evidence_doc_route(self, actor, params, query, body):
+        return 200, authority.verify_evidence_doc(
+            self.store, actor, params["doc_id"], note=body.get("note") or "")
+
+    def verify_inapplicability_route(self, actor, params, query, body):
+        return 200, authority.verify_inapplicability(
+            self.store, actor, params["finding_id"], note=body.get("note") or "")
 
     def run_assessment(self, actor, params, query, body):
         return 201, authority.evaluate(
@@ -753,7 +766,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             stream_category=body.get("stream_category") or "",
             jurisdiction=body.get("jurisdiction") or "",
             holder_org_id=body.get("holder_org_id"),
-            parcel_ref=body.get("parcel_ref") or "")
+            parcel_ref=body.get("parcel_ref") or "",
+            event_ref=body.get("event_ref") or "")
 
     def list_assessments(self, actor, params, query, body):
         vid = query.get("profile_version_id")
