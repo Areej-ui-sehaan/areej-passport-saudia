@@ -15,7 +15,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import (actuals, auth, authority, cases, custody, disputes, evidence,
+from . import (actuals, auth, authority, cases, closeout, custody, disputes, evidence,
                escalation, followups, holds, native_evidence, policies, projects, reviews,
                signing, status as statussvc, submissions, transport)
 from .db import Store
@@ -294,9 +294,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/execution-reports/{execution_id}/incident-review", self.record_incident_review)
         r("POST", "/v1/batches/{batch_id}/closeout-runs", self.create_closeout)
         r("GET", "/v1/batches/{batch_id}/closeout-runs",
-            lambda a, p, q, b: (200, {"items": actuals.list_closeouts(self.store, a, p["batch_id"])}))
+            lambda a, p, q, b: (200, {"items": closeout.list_closeouts(self.store, a, p["batch_id"])}))
         r("GET", "/v1/closeout-runs/{closeout_id}",
-            lambda a, p, q, b: (200, actuals.get_closeout(self.store, a, p["closeout_id"])))
+            lambda a, p, q, b: (200, closeout.get_closeout(self.store, a, p["closeout_id"])))
         # PR-22 follow-up
         r("POST", "/v1/followup-definitions", self.create_followup_definition)
         r("GET", "/v1/followup-definitions",
@@ -321,7 +321,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-20",
+        return 200, {"status": "ok", "release": "pr-21",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -995,5 +995,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-20 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-21 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

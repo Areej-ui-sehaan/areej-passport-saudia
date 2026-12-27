@@ -2,7 +2,8 @@
 import unittest
 from datetime import timedelta
 
-from app import actuals, cases, disputes, followups, signing, transport
+from app import actuals, cases, closeout, disputes, followups, signing, transport
+from app import closeout as closeout_svc
 from app.seed import ASHA, ISSUER_ORG, KABIR, MEERA, ROHAN, UTIL_ORG
 from app.errors import ApiError
 from app.util import now_dt
@@ -58,9 +59,9 @@ class TestCloseout(StatusFixture):
         seeded_rev = self.store.q1(
             "SELECT id FROM batch_revisions WHERE batch_id=? ORDER BY revision_no LIMIT 1",
             (seeded_batch,))["id"]
-        runs = actuals.list_closeouts(self.store, self.officer, seeded_batch)
+        runs = closeout.list_closeouts(self.store, self.officer, seeded_batch)
         self.assertTrue(runs)
-        run = actuals.create_closeout(
+        run = closeout.create_closeout(
             self.store, self.officer, seeded_batch, revision_id=seeded_rev,
             tolerance_litres_raw="500 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)")
@@ -82,7 +83,7 @@ class TestCloseout(StatusFixture):
             movement_basis="Off-site route (fictional)")
         self.assertEqual(cons["status"], "open")
         self.execution(bucket="RETAINED_OBSERVED", qty="5 kL", source="RETAINED-5K")
-        run = actuals.create_closeout(
+        run = closeout.create_closeout(
             self.store, self.officer, self.batch["id"], revision_id=self.rev,
             tolerance_litres_raw="100 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)")
@@ -96,14 +97,14 @@ class TestCloseout(StatusFixture):
 
     def test_beyond_tolerance_and_exception_closeout(self):
         self.execution(bucket="RETAINED_OBSERVED", qty="1 kL", source="RETAINED-1K")
-        run = actuals.create_closeout(
+        run = closeout.create_closeout(
             self.store, self.officer, self.batch["id"], revision_id=self.rev,
             tolerance_litres_raw="100 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)")
         self.assertEqual(run["outcome"], "BLOCKED")
         self.assertIn("UNEXPLAINED_BEYOND_TOLERANCE", [b["code"] for b in run["blockers"]])
         self.assertEqual(run["unexplained_litres"], "11000")
-        exc = actuals.create_closeout(
+        exc = closeout.create_closeout(
             self.store, self.officer, self.batch["id"], revision_id=self.rev,
             tolerance_litres_raw="100 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)",
@@ -114,7 +115,7 @@ class TestCloseout(StatusFixture):
         self.assertEqual(exc["exception_accepted_by_person"], MEERA)
         # Without an approved procedure an exception close is refused.
         with self.assertRaises(ApiError):
-            actuals.create_closeout(
+            closeout.create_closeout(
                 self.store, self.officer, self.batch["id"], revision_id=self.rev,
                 tolerance_litres_raw="100 L",
                 tolerance_basis_ref="Demo tolerance basis (fictional)",
@@ -134,7 +135,7 @@ class TestCloseout(StatusFixture):
                                        returned_litres_raw="0.2 kL")
         self.assertTrue(dup["duplicate"])
         self.execution(bucket="RETAINED_OBSERVED", qty="5.2 kL", source="RETAINED-52")
-        run = actuals.create_closeout(
+        run = closeout.create_closeout(
             self.store, self.officer, self.batch["id"], revision_id=self.rev,
             tolerance_litres_raw="0 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)")
@@ -145,7 +146,7 @@ class TestCloseout(StatusFixture):
 class CloseoutFixture(StatusFixture):
     def _complete_closeout(self):
         self.execution(bucket="RETAINED_OBSERVED", qty="12 kL", source="RETAINED-ALL")
-        return actuals.create_closeout(
+        return closeout.create_closeout(
             self.store, self.officer, self.batch["id"], revision_id=self.rev,
             tolerance_litres_raw="0 L",
             tolerance_basis_ref="Demo tolerance basis (fictional)")
@@ -205,7 +206,7 @@ class TestDisputes(CloseoutFixture):
         notified = {n["person_id"] for n in dispute["notifications"]}
         self.assertEqual(notified, {ASHA, MEERA})  # both owners notified
         # Old closeout snapshot is untouched.
-        again = actuals.get_closeout(self.store, self.preparer, closeout["id"])
+        again = closeout_svc.get_closeout(self.store, self.preparer, closeout["id"])
         self.assertEqual((again["outcome"], again["digest"], again["created_at"]),
                          (closeout["outcome"], closeout["digest"], closeout["created_at"]))
         # Challenger cannot be the independent reviewer or resolver.
@@ -247,7 +248,7 @@ class TestDisputes(CloseoutFixture):
         self.assertEqual(len(all_reports), 2)  # original preserved beside correction
         dispute = disputes.get_dispute(self.store, self.officer, amended["dispute_id"])
         self.assertEqual(dispute["target_id"], amended["id"])
-        still = actuals.get_closeout(self.store, self.preparer, closeout["id"])
+        still = closeout_svc.get_closeout(self.store, self.preparer, closeout["id"])
         self.assertEqual(still["digest"], closeout["digest"])
 
 
