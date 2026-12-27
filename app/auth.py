@@ -63,7 +63,9 @@ ROLE_ACTIONS = {
                   "export_build", "export_verify", "retention_admin",
                   "disclosure_review", "exit_deliver", "verifier_admin",
                   # PR-29 availability measurement (PRD 11).
-                  "availability_admin"},
+                  "availability_admin",
+                  # PR-30 recovery: receipts, reconciliation and reopening.
+                  "recovery_admin"},
     "project_admin": {"project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
@@ -120,7 +122,7 @@ ROLE_ACTIONS = {
                                  "export_build", "export_verify",
                                  "retention_admin", "disclosure_review",
                                  "exit_deliver", "verifier_admin",
-                                 "availability_admin"},
+                                 "availability_admin", "recovery_admin"},
     "records_officer": {"export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
@@ -131,7 +133,7 @@ ROLE_ACTIONS = {
                         "dispute_open", "dispute_review",
                         "export_build", "export_verify", "retention_admin",
                         "disclosure_review", "exit_deliver", "verifier_admin",
-                        "availability_admin"},
+                        "availability_admin", "recovery_admin"},
     "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
@@ -159,7 +161,16 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      "exit_deliver", "verifier_admin",
                      # PR-29: a measurement window is an assurance claim, so
                      # opening, sampling, defects and closure all need MFA.
-                     "availability_admin"}
+                     "availability_admin",
+                     # PR-30: receipts, reconciliation and reopening reliance.
+                     "recovery_admin"}
+
+# PR-30: while a restored copy has not been reconciled (or reopened), nothing
+# that would create, decide, transfer, disclose or dispose may proceed.  Reads
+# and the recovery actions themselves stay reachable — otherwise the copy could
+# be neither inspected nor reconciled.
+RECOVERY_GATE_EXEMPT = {"recovery_admin", "search", "export_metadata",
+                        "export_verify", "restricted_disclosure_access"}
 
 SESSION_HOURS = 12
 
@@ -548,6 +559,19 @@ def check_action(store: Store, actor: Actor, action: str, *,
     org_id = organisation_id or actor.acting_org_id
     if action in SENSITIVE_ACTIONS or (actor.roles & SENSITIVE_ROLES):
         _require_mfa(actor)
+    if action not in RECOVERY_GATE_EXEMPT:
+        # PRD 11 / PR-30: "Block current reliance until reconciled."  A copy
+        # that has been restored but not reconciled with the independent
+        # receipts may not act on new reliance.
+        from . import recovery as _recovery
+        blocked, reasons = _recovery.reliance_gate(store)
+        if blocked:
+            raise ApiError(
+                423, "RELIANCE_BLOCKED",
+                "Reliance on this copy is blocked until recovery is "
+                "reconciled and reopened.",
+                next_actions=["COMPLETE_RECOVERY_RECONCILIATION"],
+                blocking_reasons=reasons)
     if org_id == actor.acting_org_id and action in _role_actions(actor):
         if project_id is None:
             return

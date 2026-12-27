@@ -29,6 +29,7 @@ from .http_pr10 import Pr10Handlers
 from .http_pr24 import Pr24Handlers
 from .http_pr25 import Pr25Handlers
 from .http_pr29 import Pr29Handlers
+from .http_pr30 import Pr30Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -42,7 +43,7 @@ def dev_mode_enabled() -> bool:
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
-             Pr29Handlers):
+             Pr29Handlers, Pr30Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -428,6 +429,19 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.close_reliability_window)
         r("GET", "/v1/reliability/status", self.reliability_status)
         r("GET", "/v1/batches/{batch_id}/live", self.live_case_detail)
+        # PR-30 recovery (PRD 11): independent receipts, isolated-copy
+        # reconciliation, reliance reopening.
+        r("POST", "/v1/recovery/receipts", self.issue_recovery_receipt)
+        r("GET", "/v1/recovery/receipts", self.list_recovery_receipts)
+        r("POST", "/v1/recovery/receipts/backfill",
+          self.backfill_recovery_receipts)
+        r("GET", "/v1/recovery/journal", self.recovery_journal)
+        r("POST", "/v1/recovery/runs", self.open_recovery_run)
+        r("GET", "/v1/recovery/runs", self.list_recovery_runs)
+        r("GET", "/v1/recovery/runs/{run_id}", self.get_recovery_run)
+        r("POST", "/v1/recovery/runs/{run_id}/reopen", self.reopen_recovery_run)
+        r("GET", "/v1/recovery/status", self.recovery_status)
+        r("GET", "/v1/recovery/snapshot", self.recovery_snapshot)
         # PR-25 verifier handover (PRD 16 / A08): pinned releases, fixtures,
         # the offline kit and retirement attestation.
         r("POST", "/v1/verifier-releases", self.register_verifier_release)
@@ -449,7 +463,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-29", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-30", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
