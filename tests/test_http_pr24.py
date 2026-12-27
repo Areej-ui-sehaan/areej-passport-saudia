@@ -7,7 +7,7 @@ status codes, JSON-serialisable bodies and the refusal codes.
 import base64
 import json
 
-from app import projects
+from app import holds, projects
 from app.seed import ASHA, EPC_ORG, FARAH, KABIR, MEERA, ROHAN, UTIL_ORG
 from tests.support import actor, project_id
 from tests.test_http_api import HttpFixture
@@ -183,6 +183,7 @@ class TestRetentionOverHttp(Pr24HttpFixture):
             "POST", f"/v1/projects/{self.pid}/retention-schedules",
             {"record_class": "CASE_RECORD", "trigger_kind": "RECORDED",
              "minimum_days": 30,
+             "instrument": "Pilot contract clause 7 (fictional)",
              "basis_ref": "Pilot schedule (fictional)"}, token=self.records_tok)
         self.assertEqual(status, 201, schedule)
         self.assertEqual(schedule["minimum_days"], 30)
@@ -432,3 +433,239 @@ class TestExportJobsOverHttp(Pr24HttpFixture):
                                     token=self.records_tok)
         self.assertEqual([p["id"] for p in exports["items"]],
                          [package["package_id"]])
+
+
+class TestRetentionLifecycleOverHttp(Pr24HttpFixture):
+    """PRD 23 over HTTP: schedule dimensions, review, approval, disposal
+    evidence, conflict segregation and restore-applies-the-ledger."""
+
+    CLASSES = ("CASE_RECORD", "EVIDENCE_ORIGINALS", "SIGNER_IDENTITY",
+               "RECEIPTS_AND_DISPUTES")
+
+    def setUp(self):
+        super().setUp()
+        self.batch_id = self.store.q1(
+            "SELECT id FROM batches WHERE project_id=? ORDER BY id",
+            (self.pid,))["id"]
+        # The seeded pilot carries a protective stop on this batch.  A stop is
+        # itself a hold (PR-18), so retirement can only be authorised once the
+        # utility has documented its review and released it.
+        for row in self.store.q("SELECT id FROM holds WHERE batch_id=? AND "
+                                "status IN ('protective','confirmed')",
+                                (self.batch_id,)):
+            holds.release_hold(self.store, actor(self.store, MEERA), row["id"],
+                               release_kind="mistaken_concern",
+                               reason="Documented utility review (fictional)",
+                               basis_ref="Utility review UR-26 (fictional)")
+
+    def schedule(self, record_class, minimum_days=0, **extra):
+        body = {"record_class": record_class, "trigger_kind": "RECORDED",
+                "minimum_days": minimum_days,
+                "instrument": "Pilot contract clause 7 (fictional)",
+                "basis_ref": "Pilot schedule (fictional)"}
+        body.update(extra)
+        return self.call("POST", f"/v1/projects/{self.pid}/retention-schedules",
+                         body, token=self.records_tok)
+
+    def schedule_all(self, minimum_days=0):
+        for record_class in self.CLASSES:
+            status, body = self.schedule(record_class, minimum_days)
+            self.assertEqual(status, 201, body)
+
+    def request_retirement(self, token=None):
+        status, body = self.call(
+            "POST", f"/v1/batches/{self.batch_id}/disposition-requests",
+            {"request_kind": "RETIREMENT",
+             "reason": "Retention period complete (fictional)"},
+            token=token or self.records_tok)
+        return status, body
+
+    def test_schedule_dimensions_and_log_floor(self):
+        status, body = self.call(
+            "POST", f"/v1/projects/{self.pid}/retention-schedules",
+            {"record_class": "CASE_RECORD", "minimum_days": 30,
+             "basis_ref": "Pilot schedule (fictional)"}, token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "MISSING_BASIS")
+        status, body = self.schedule("ACCESS_LOGS", 30)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "LOG_RETENTION_BELOW_DIRECTION")
+        self.assertEqual(body["minimum_days"], 180)
+        status, body = self.schedule("CASE_RECORD", 30,
+                                     trigger_date="2026-12-01")
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["trigger_date"], "2026-12-01T00:00:00Z")
+        self.assertEqual(body["instrument"], "Pilot contract clause 7 (fictional)")
+
+    def test_classification_queue_names_unscheduled_classes(self):
+        status, queue = self.call(
+            "GET", f"/v1/projects/{self.pid}/retention-classification",
+            token=self.records_tok)
+        self.assertEqual(status, 200, queue)
+        self.assertFalse(queue["complete"])
+        self.assertGreater(queue["queue_size"], 0)
+        self.assertFalse(queue["research_grant"])
+        self.assertEqual(queue["exceptions"][0]["status"], "UNCLASSIFIED")
+        self.schedule_all()
+        status, queue = self.call(
+            "GET", f"/v1/projects/{self.pid}/retention-classification",
+            token=self.records_tok)
+        self.assertEqual(queue["queue_size"], 0)
+        self.assertTrue(queue["complete"])
+
+    def test_review_cannot_close_without_a_decided_schedule(self):
+        status, review = self.call(
+            "POST", f"/v1/batches/{self.batch_id}/retention-reviews",
+            {"record_class": "EVIDENCE_ORIGINALS",
+             "reason": "Disputed retention of originals (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 201, review)
+        self.assertEqual(review["status"], "open")
+        self.assertTrue(review["review_due_at"])
+        status, body = self.call(
+            "POST", f"/v1/retention-reviews/{review['id']}/resolve",
+            {"resolution": "Considered resolved"}, token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "REVIEW_NEEDS_SCHEDULE")
+        status, body = self.schedule("EVIDENCE_ORIGINALS")
+        self.assertEqual(status, 201, body)
+        status, resolved = self.call(
+            "POST", f"/v1/retention-reviews/{review['id']}/resolve",
+            {"resolution": "Originals retained under the pilot schedule"},
+            token=self.records_tok)
+        self.assertEqual(status, 200, resolved)
+        self.assertEqual(resolved["status"], "resolved")
+        status, listed = self.call(
+            "GET", f"/v1/batches/{self.batch_id}/retention-reviews",
+            token=self.records_tok)
+        self.assertEqual(status, 200, listed)
+        self.assertEqual(listed["items"][0]["status"], "resolved")
+
+    def test_retirement_is_authorised_approved_and_executed(self):
+        self.schedule_all()
+        status, disposition = self.request_retirement()
+        self.assertEqual(status, 201, disposition)
+        self.assertEqual(disposition["outcome"], "AUTHORISED")
+        self.assertEqual(disposition["state"], "awaiting_approval")
+        status, body = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/execute", {},
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "DISPOSITION_NOT_APPROVED")
+        status, body = self.call(
+            "GET", f"/v1/dispositions/{disposition['id']}/certificate",
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "DISPOSITION_NOT_EXECUTED")
+        status, approved = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/approve",
+            {"note": "Owner sign-off (fictional)"}, token=self.admin_tok)
+        self.assertEqual(status, 200, approved)
+        self.assertEqual(approved["state"], "approved")
+        self.assertEqual(approved["approved_by_org"], EPC_ORG)
+        status, executed = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/execute", {},
+            token=self.records_tok)
+        self.assertEqual(status, 200, executed)
+        self.assertEqual(executed["state"], "executed")
+        self.assertEqual(executed["checked_at"], "execution")
+        certificate_id = executed["certificate"]["id"]
+        self.assertTrue(certificate_id.startswith("DSC-"))
+        status, evidence = self.call(
+            "GET", f"/v1/dispositions/{disposition['id']}/certificate",
+            token=self.records_tok)
+        self.assertEqual(status, 200, evidence)
+        self.assertEqual(evidence["id"], certificate_id)
+        self.assertEqual(len(evidence["ledger_digest"]), 64)
+        self.assertTrue(evidence["backup_state"]["restore_applies_ledger"])
+        self.assertIn("EVIDENCE_ORIGINALS",
+                      {row["record_class"] for row in evidence["disposed"]})
+
+    def test_execution_rechecks_a_late_hold(self):
+        self.schedule_all()
+        status, disposition = self.request_retirement()
+        self.assertEqual(status, 201, disposition)
+        status, approved = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/approve", {},
+            token=self.admin_tok)
+        self.assertEqual(status, 200, approved)
+        status, hold = self.call(
+            "POST", f"/v1/projects/{self.pid}/preservation-holds",
+            {"scope_ref": self.batch_id, "record_class": "CASE_RECORD",
+             "reason": "Late preservation (fictional)"}, token=self.admin_tok)
+        self.assertEqual(status, 201, hold)
+        status, blocked = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/execute", {},
+            token=self.records_tok)
+        self.assertEqual(status, 200, blocked)
+        self.assertEqual(blocked["state"], "blocked")
+        self.assertEqual(blocked["checked_at"], "execution")
+        self.assertIsNone(blocked["certificate"])
+        self.assertIn("RETENTION_HELD_IN_FLIGHT",
+                      {row["action"] for row in blocked["log"]})
+        status, body = self.call(
+            "GET", f"/v1/dispositions/{disposition['id']}/certificate",
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "DISPOSITION_NOT_EXECUTED")
+
+    def test_conflicting_instruction_is_referred_and_reads_are_segregated(self):
+        self.schedule_all()
+        status, hold = self.call(
+            "POST", f"/v1/projects/{self.pid}/preservation-holds",
+            {"scope_ref": self.batch_id, "record_class": "CASE_RECORD",
+             "reason": "Utility hold during cancellation (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 201, hold)
+        # The contractor seeks retirement while the utility holds the records.
+        status, disposition = self.request_retirement(token=self.admin_tok)
+        self.assertEqual(status, 201, disposition)
+        self.assertEqual(disposition["outcome"], "RETAINED")
+        conflict = disposition["conflict"]
+        self.assertEqual(conflict["referred_to_org_id"], UTIL_ORG)
+        self.assertEqual(conflict["hold_ids"], [hold["id"]])
+        self.assertNotIn(EPC_ORG, conflict["segregated_to"])
+        status, body = self.call("GET", f"/v1/batches/{self.batch_id}/retrieval",
+                                 token=self.admin_tok)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["code"], "ACCESS_SEGREGATED")
+        self.assertEqual(body["referred_to_org_id"], UTIL_ORG)
+        status, retrieval = self.call(
+            "GET", f"/v1/batches/{self.batch_id}/retrieval", token=self.records_tok)
+        self.assertEqual(status, 200, retrieval)
+        self.assertTrue(retrieval["access"]["segregated"])
+        status, listed = self.call(
+            "GET", f"/v1/batches/{self.batch_id}/retention-conflicts",
+            token=self.records_tok)
+        self.assertEqual(status, 200, listed)
+        self.assertEqual(listed["items"][0]["id"], conflict["id"])
+        self.assertTrue(listed["items"][0]["holds_active"])
+        status, body = self.call(
+            "POST", f"/v1/retention-conflicts/{conflict['id']}/resolve",
+            {"resolution": "Closing early"}, token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "HOLD_STILL_ACTIVE")
+
+    def test_restore_applies_the_disposition_ledger(self):
+        self.schedule_all()
+        status, disposition = self.request_retirement()
+        self.assertEqual(status, 201, disposition)
+        self.call("POST", f"/v1/dispositions/{disposition['id']}/approve", {},
+                  token=self.admin_tok)
+        status, executed = self.call(
+            "POST", f"/v1/dispositions/{disposition['id']}/execute", {},
+            token=self.records_tok)
+        self.assertEqual(status, 200, executed)
+        status, restored = self.call(
+            "POST", f"/v1/batches/{self.batch_id}/restore", {},
+            token=self.records_tok)
+        self.assertEqual(status, 200, restored)
+        withheld = {row["record_class"] for row in restored["withheld_by_ledger"]}
+        self.assertIn("EVIDENCE_ORIGINALS", withheld)
+        self.assertEqual(restored["searchable"], [])
+        status, retrieval = self.call(
+            "GET", f"/v1/batches/{self.batch_id}/retrieval", token=self.records_tok)
+        self.assertEqual(status, 200, retrieval)
+        self.assertTrue(retrieval["records"]["EVIDENCE_ORIGINALS"]
+                        ["withheld_by_ledger"])
+        self.assertEqual(retrieval["disposition"]["searchable_classes"], [])

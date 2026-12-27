@@ -142,6 +142,8 @@ class Pr24Handlers:
             extension_days=body.get("extension_days") or 0,
             disclosure_status=body.get("disclosure_status") or "shared",
             jurisdiction=body.get("jurisdiction") or "IN-MH",
+            instrument=body.get("instrument") or "",
+            trigger_date=body.get("trigger_date"),
             basis_ref=body.get("basis_ref") or "")
 
     def list_retention_schedules(self, actor, params, query, body):
@@ -178,6 +180,54 @@ class Pr24Handlers:
     def list_dispositions(self, actor, params, query, body):
         return 200, {"items": retention.list_dispositions(
             self.store, actor, batch_id=params["batch_id"])}
+
+    def approve_disposition(self, actor, params, query, body):
+        return 200, retention.approve_disposition(
+            self.store, actor, params["disposition_id"],
+            note=body.get("note") or "")
+
+    def execute_disposition(self, actor, params, query, body):
+        return 200, retention.execute_disposition(
+            self.store, actor, params["disposition_id"])
+
+    def disposition_certificate(self, actor, params, query, body):
+        return 200, retention.get_certificate(
+            self.store, actor, params["disposition_id"])
+
+    def retention_classification(self, actor, params, query, body):
+        return 200, retention.classification_queue(
+            self.store, actor, params["project_id"])
+
+    def raise_retention_review(self, actor, params, query, body):
+        return 201, retention.raise_review(
+            self.store, actor, batch_id=params["batch_id"],
+            record_class=body.get("record_class"),
+            reason=body.get("reason") or "",
+            accountable_person=body.get("accountable_person"),
+            accountable_org=body.get("accountable_org"),
+            review_due_at=body.get("review_due_at"))
+
+    def list_retention_reviews(self, actor, params, query, body):
+        return 200, {"items": retention.list_reviews(
+            self.store, actor, batch_id=params["batch_id"])}
+
+    def resolve_retention_review(self, actor, params, query, body):
+        return 200, retention.resolve_review(
+            self.store, actor, params["review_id"],
+            resolution=body.get("resolution") or "")
+
+    def list_retention_conflicts(self, actor, params, query, body):
+        return 200, {"items": retention.list_conflicts(
+            self.store, actor, batch_id=params["batch_id"])}
+
+    def resolve_retention_conflict(self, actor, params, query, body):
+        return 200, retention.resolve_conflict(
+            self.store, actor, params["conflict_id"],
+            resolution=body.get("resolution") or "")
+
+    def restore_batch(self, actor, params, query, body):
+        return 200, retention.restore_batch(
+            self.store, actor, batch_id=params["batch_id"])
 
     def retrieve_records(self, actor, params, query, body):
         return 200, retention.retrieve_records(self.store, actor,
