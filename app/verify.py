@@ -259,7 +259,9 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
         "content_digest": None,
         "cutoff_seq": None,
         "witnessed_seq": None,
+        "newest_witnessed_seq": None,
         "newest_known_seq": None,
+        "witnessed_horizon": None,
         "resolved_trust": {"signer": None, "tsa": None},
         "verified_at": now_iso(),
     }
@@ -559,7 +561,7 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
                      "cannot exclude missing later events.")
         elif wseq > int(index.get("cutoff_seq") or 0):
             if history == "verified":
-                history = "prefix_older"
+                history = "behind_witness"
             verdicts["freshness"] = "historical"
             fail("NEWER_WITNESSED_SEQUENCE",
                  f"A trusted checkpoint at sequence {wseq} is newer than this archive.")
@@ -582,6 +584,21 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
                 history = "failed"
                 fail("WITNESSED_DIGEST_MISMATCH",
                      "The witnessed digest does not match the archived event.")
+            else:
+                # The witnessed prefix is intact, but everything after it was
+                # never independently witnessed.  Report the horizon instead
+                # of letting a valid prefix stand for the whole history
+                # (PRD 16, A08: an intact prefix cannot be the latest state).
+                if history == "verified":
+                    history = "prefix_witnessed"
+                fail("UNWITNESSED_TAIL",
+                     f"The newest externally witnessed sequence is {wseq}; events "
+                     f"after it up to the cutoff "
+                     f"{int(index.get('cutoff_seq') or 0)} are not externally witnessed.")
+        result["newest_witnessed_seq"] = wseq
+        result["witnessed_horizon"] = {
+            "seq": wseq, "digest": witnessed.get("digest"),
+            "covers_cutoff": wseq == int(index.get("cutoff_seq") or 0)}
         verdicts["history_completeness"] = history
 
     # 7 -- freshness ---------------------------------------------------------

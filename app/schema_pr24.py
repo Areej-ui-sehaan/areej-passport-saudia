@@ -261,6 +261,40 @@ CREATE TABLE IF NOT EXISTS exit_delivery_destinations (
     created_at TEXT NOT NULL,
     UNIQUE(delivery_id, destination_org_id, destination_role)
 );
+-- ---------------------------------------------------------------------------
+-- PRD 17 export contract (PR-24 surface, PR-25 amendment): a request returns
+-- a job id, the package is assembled later for the requested cutoff, and
+-- entitlement is rechecked at assembly *and* at download.  Keeping the job
+-- makes "the requester was entitled when they asked" and "the downloader is
+-- entitled now" two separate, auditable facts.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS export_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    batch_id TEXT REFERENCES batches(id),
+    purpose TEXT NOT NULL,
+    audience_json TEXT NOT NULL DEFAULT '[]',
+    profile TEXT NOT NULL DEFAULT 'FULL',
+    as_of_seq INTEGER NOT NULL,
+    cutoff_recorded_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued','assembling','assembled','downloaded','failed')),
+    package_id TEXT REFERENCES export_packages(id),
+    content_digest TEXT NOT NULL DEFAULT '',
+    completeness TEXT NOT NULL DEFAULT '',
+    failure_code TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    requested_by_person TEXT NOT NULL,
+    requested_by_org TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    assembled_at TEXT,
+    last_downloaded_at TEXT,
+    last_downloaded_by TEXT,
+    download_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_export_jobs_project
+    ON export_jobs(project_id, requested_at);
 """
 
 # Additive columns that keep the original bytes an export must ship.
