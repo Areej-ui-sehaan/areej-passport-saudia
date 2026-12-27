@@ -179,7 +179,26 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
         "WHERE batch_id=?) AND revision_id<>? ORDER BY created_at, rowid",
         (batch_id, selected_revision_id or ""))]
     verified = [d for d in decisions if d["verification_status"] == "verified"]
+    # §01/§14: a withdrawal is its own signed record and the only thing that
+    # un-seats an authorisation.  Only a *verified* withdrawal counts, so an
+    # unverified claim about an issuer's act changes nothing.
+    withdrawals = [dict(r) for r in store.q(
+        "SELECT * FROM decision_withdrawals WHERE revision_id=? AND "
+        "verification_status='verified' ORDER BY created_at, rowid",
+        (selected_revision_id,))] if selected_revision_id else []
+    withdrawn_ids = {w["decision_id"]: w for w in withdrawals}
     auth_decisions = [d for d in verified if d.get("is_authorisation")]
+    withdrawn_auth = [d for d in auth_decisions if d["id"] in withdrawn_ids]
+    auth_decisions = [d for d in auth_decisions if d["id"] not in withdrawn_ids]
+    for d in withdrawn_auth:
+        w = withdrawn_ids[d["id"]]
+        review.append(_reason(
+            "EXTERNAL_AUTHORISATION_WITHDRAWN",
+            "The issuing authority has withdrawn this authorisation; a fresh "
+            "basis must be recorded before the case can be relied upon.",
+            decision_id=d["id"], withdrawal_id=w["id"],
+            withdrawal_ref=w["withdrawal_ref"],
+            effective_from=w["effective_from"]))
     refusal_decisions = [d for d in verified
                          if d["intent"] in {"REFUSAL", "DIVERSION"}]
     # A later verified authorisation supersedes an earlier refusal/diversion.

@@ -269,11 +269,70 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 816 automated tests
-python3 -m app.accessibility report               # 168/168 checks over 6 pages, RESULT PASS
+python3 -m unittest discover -s tests -v          # 895 automated tests
+python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
-BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
 ```
+
+## Implementation — PR 39: Incident clocks (separated timers, declared retention, DPDP state)
+
+[docs/pr-39.md](docs/pr-39.md) describes PRD §11's incident row and A20. An
+incident is now a row with its own clock and its own closure: a cyber incident
+noticed at 14:00 IST is due at 20:00 IST, an environmental notice requiring
+immediate communication is due at the moment it is noticed, and closing one
+workflow leaves the other open and named in `still_open`. The due time is
+computed once and stored, so a later policy change cannot move a deadline that
+has already started. Notifications carry a reference, a channel and their own
+lateness; closure refuses with `409 NOTIFICATION_MISSING` until the incident's
+own notification exists, and the response lists what is still open. Retention is
+declared, not remembered: an incident preserves the log classes the register
+names, a class with no declared period is refused (`422
+LOG_OBLIGATION_UNDECLARED`) rather than given an invented number of days, and
+`preservation()` answers what an open incident keeps and until when. The DPDP
+register carries commencement dates — `dpdp.8.6` in force from 2025-11-13,
+`dpdp.16` not commenced — so a provision cannot be relied on before it exists,
+and a superseding version keeps the older row. Minimisation is a scan of the
+signed payloads rather than a claim: the seeded history is `MINIMAL`, a planted
+token comes back as a finding with its path, and an unparseable payload is a
+finding of its own. Raising an incident is exempt from the PR-32 reliance gate —
+an incident is declared exactly when something else is unavailable
+([docs/pr-39.md](docs/pr-39.md), ADR 43).
+
+## Implementation — PR 40: Field comprehension (receipt, disconnection, participation)
+
+[docs/pr-40.md](docs/pr-40.md) describes PRD §11's field row and A21. The receipt
+a phone shows at a gate is now a data response — every string in `en-IN` or
+`mr-IN` (no silent per-key fallback, `LOCALE_UNSUPPORTED` instead), the case's
+status and basis, the duty contact from the operations roster, and the official
+channels with the reference that makes each one official. Permission is the one
+thing that must not survive a disconnection: `permission_indicators` is non-empty
+only when the status computation names an authority on file **and** the reader is
+online, and offline the receipt says so in the reader's language while keeping
+the duty contact, because the contact did not come from the network.
+`/app/field` is the seventh audited core path (196 checks, `role="status"` with
+`aria-live`, a labelled language selector, a connection fieldset, a captioned
+channel table). Participation is computed from acts — `jointly_signed` requires a
+sealed revision and a verified decision on exactly that revision — and an
+uploaded receiver letter moves no count (`uploads_do_not_count: true`, tested by
+inserting one and requiring the counts to be unchanged)
+([docs/pr-40.md](docs/pr-40.md), ADR 44).
+
+## §01 conformance: the withdrawal record
+
+A signed passport can now document a **withdrawal** as clearly as a refusal or an
+authorisation. `decision_withdrawals` is its own signed record: it names the
+decision it withdraws, must come from the issuer that issued it (a different
+authority is `ISSUER_MISMATCH`), may only target a verified authorisation
+(`DECISION_NOT_VERIFIED`, `ONLY_AUTHORISATION_CAN_BE_WITHDRAWN`), is verified by
+an officer who is not the issuer, and is the only thing that removes the
+authorisation from the status computation — which then adds
+`EXTERNAL_AUTHORISATION_WITHDRAWN` and keeps the decision and the withdrawal in
+the histories. `POST /v1/decisions/{decision_id}/withdraw`,
+`GET /v1/decisions/{decision_id}/withdrawals`,
+`GET /v1/decision-withdrawals/{id}` and
+`POST /v1/decision-withdrawals/{id}/verify` expose it; the recorder can still
+never be the issuer (ADR 45).
 
 ## Repository contents
 

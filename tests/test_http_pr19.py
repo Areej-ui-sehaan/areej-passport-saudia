@@ -62,7 +62,7 @@ class TestPr19Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-32")
+        self.assertEqual(body["release"], "pr-40")
 
     def test_failed_delivery_over_http_no_phantom_backup(self):
         officer_tok = self.dev_token(MEERA, "ORG-UTIL-DEMO")

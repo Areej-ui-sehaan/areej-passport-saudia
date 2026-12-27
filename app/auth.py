@@ -68,8 +68,12 @@ ROLE_ACTIONS = {
                   "recovery_admin",
                   # PR-32 operations: dependency interruption, the roster and
                   # the tested fallback instructions.
-                  "operations_admin"},
-    "project_admin": {"project_create", "party_update", "profile_create",
+                  "operations_admin",
+                  # PR-39 incident clocks, log retention and DPDP state;
+                  # PR-40 field comprehension and participation reporting.
+                  "incident_manage", "data_protection_admin", "field_admin"},
+    "project_admin": {"incident_manage", "field_admin",
+                      "project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
                       "revision_seal", "declaration_record", "lineage_split",
@@ -127,7 +131,9 @@ ROLE_ACTIONS = {
                                  "exit_deliver", "verifier_admin",
                                  "availability_admin", "recovery_admin",
                                  "operations_admin"},
-    "records_officer": {"export_metadata", "search", "evidence_record",
+    "records_officer": {"incident_manage", "data_protection_admin",
+                        "field_admin",
+                        "export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
                         "native_evidence_record", "native_evidence_verify",
@@ -139,7 +145,8 @@ ROLE_ACTIONS = {
                         "disclosure_review", "exit_deliver", "verifier_admin",
                         "availability_admin", "recovery_admin",
                         "operations_admin"},
-    "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
+    "ehs_lead": {"incident_manage",
+                 "party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
                  "execution_report", "followup_report", "dispute_open"},
@@ -186,7 +193,11 @@ RECOVERY_GATE_EXEMPT = {"recovery_admin", "search", "export_metadata",
 # recovery stay reachable: a blocked copy has to be inspectable and repairable.
 OPERATIONS_GATE_EXEMPT = {"operations_admin", "recovery_admin", "search",
                           "export_metadata", "export_verify",
-                          "restricted_disclosure_access"}
+                          "restricted_disclosure_access",
+                          # PR-39: an incident is raised, notified and closed
+                          # exactly when something else is unavailable, so the
+                          # incident actions must stay reachable while they are.
+                          "incident_manage"}
 
 SESSION_HOURS = 12
 

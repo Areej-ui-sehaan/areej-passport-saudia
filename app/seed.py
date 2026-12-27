@@ -338,6 +338,8 @@ def seed_demo(store: Store) -> dict:
         store, officer, batch_id=batch["id"], definition_id=demo_definition["id"],
         revision_id=seed_rev, assignee_person_id=ROHAN, assignee_org_id=UTIL_ORG)
     _seed_operations(store)
+    _seed_pr39(store)
+    _seed_pr40(store)
     return _summary(store)
 
 
@@ -446,3 +448,74 @@ def _summary(store: Store) -> dict:
             "profile_id": profile["id"] if profile else None,
             "demo_batch_id": batch["id"] if batch else None,
             "fictional_fixture": "IN-MH-TTC-DEMO"}
+
+
+#: Log classes and the period each is kept, with the basis that fixes it
+#: (PR-39).  The days are fixtures: a pilot site replaces them with the
+#: period its own records officer determines.
+DEMO_LOG_OBLIGATIONS = [
+    ("security_log", 180, "Security log retention note SL-1 (fictional); the "
+                          "cyber-incident clock is CERT-In's six hours."),
+    ("access_log", 180, "Access log retention note AL-1 (fictional)."),
+    ("operations_log", 365, "Operations log retention note OL-1 (fictional)."),
+    ("notification_log", 365, "Notification log retention note NL-1 (fictional)."),
+    ("export_log", 365, "Export log retention note EL-1 (fictional)."),
+]
+
+#: DPDP provisions this pilot carries, with the commencement date that makes
+#: them apply.  One is deliberately not commenced: the console must show that
+#: state rather than assume the obligation.
+DEMO_PROVISIONS = [
+    ("dpdp.8.6", "Breach notification to the Data Protection Board",
+     "2025-11-13T00:00:00+05:30", "v1.0",
+     "Commencement notification extract DP-1 (fictional)."),
+    ("dpdp.16", "Cross-border transfer restrictions", None, "v1.0",
+     "Commencement schedule extract DP-2 (fictional); date not notified."),
+]
+
+
+def _seed_pr39(store: Store) -> None:
+    """Declared log retention and the DPDP commencement record (fictional)."""
+    if store.q1("SELECT id FROM log_retention_obligations LIMIT 1"):
+        return
+    now = now_iso()
+    with store.tx() as conn:
+        for log_class, days, basis in DEMO_LOG_OBLIGATIONS:
+            conn.execute(
+                "INSERT INTO log_retention_obligations(id,log_class,days,"
+                "basis_ref,version,created_at) VALUES(?,?,?,?,1,?)",
+                (new_id("LRO"), log_class, days, basis, now))
+        for ref, title, commenced, version, basis in DEMO_PROVISIONS:
+            conn.execute(
+                "INSERT INTO data_protection_provisions(id,provision_ref,title,"
+                "commenced_on,version,basis_ref,supersedes_id,created_at) "
+                "VALUES(?,?,?,?,?,?,NULL,?)",
+                (new_id("DPP"), ref, title, commenced, version, basis, now))
+
+
+#: The channels a field user may actually use, with the reference that makes
+#: each one official (PR-40).  All references are fictional.
+DEMO_CHANNELS = [
+    ("decision", "portal", "State consent portal receipt procedure (fictional) "
+                           "PP-1", UTIL_ORG),
+    ("notification", "phone", "Duty line +91-22-0000-0100 (fictional)",
+     EPC_ORG),
+    ("notification", "formal_notice", "Written notice to the utility records "
+                                      "desk (fictional) WN-2", UTIL_ORG),
+    ("grievance", "email", "Grievance desk mailbox (fictional) GR-3", UTIL_ORG),
+    ("records", "portal", "Records request procedure (fictional) RR-4",
+     UTIL_ORG),
+]
+
+
+def _seed_pr40(store: Store) -> None:
+    """Official-channel references for the field surface (fictional)."""
+    if store.q1("SELECT id FROM field_channels LIMIT 1"):
+        return
+    now = now_iso()
+    with store.tx() as conn:
+        for purpose, channel, reference, org in DEMO_CHANNELS:
+            conn.execute(
+                "INSERT INTO field_channels(id,purpose,channel,reference,"
+                "issued_by_org,version,created_at) VALUES(?,?,?,?,?,1,?)",
+                (new_id("FCH"), purpose, channel, reference, org, now))
