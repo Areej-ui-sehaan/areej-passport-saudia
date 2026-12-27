@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 908 automated tests
+python3 -m unittest discover -s tests -v          # 970 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -345,6 +345,40 @@ carrying the case — it leaves `applicable_authorisations` before refusals and
 authorisations are classified — while `status.decisions.superseded` reports the
 chain (`decision_id` → `superseded_by`) and both records stay readable
 ([docs/section-01-conformance.md](docs/section-01-conformance.md), ADR 46).
+
+## Implementation — PR 33: Instrument scope (six dimensions, five states of validity)
+
+[docs/pr-33.md](docs/pr-33.md) describes PRD §06/§32's instrument row and A14. An
+instrument is now scoped on **jurisdiction, holder, parcel, phase, point and
+stream**, and every dimension is checked before it may satisfy an obligation: a
+blank jurisdiction, holder or parcel is reported (`JURISDICTION_UNSTATED`,
+`HOLDER_UNSTATED`, `PARCEL_UNSTATED`) rather than inherited, and a stated one must
+match the proposal (`…_MISMATCH`). Validity is a state with a reason —
+`WITHIN_PRINTED_VALIDITY`, `CONTINUING_VALIDITY_DETERMINED`,
+`EXPIRED_SCOPE_DETERMINATION_REQUIRED`, `UNRESOLVED_TRANSITION`,
+`CONTINUING_VALIDITY_DETERMINATION_REQUIRED`, `VALIDITY_MODE_UNRESOLVED` — and a
+blank expiry is `BLANK_EXPIRY_NEVER_PASSES` with no cure at all, not even a
+determination. Supersession is a two-way relation (the successor names the
+predecessor; the predecessor records `superseded_by`), only the issuing authority
+may replace its own act, and a cancelled order is replaced by a fresh basis
+rather than continued by a successor (`CANNOT_SUPERSEDE_CANCELLED`).
+Cancellation is an act with a basis (`POST /v1/instruments/{id}/cancel`), not a
+status a caller may write; it outranks a determination. An exemption is a species
+of instrument — scoped, printed, cancellable — that satisfies the site dimension
+and nothing else, and never outranks a verified prohibition. An expired order
+with a renewal in train is `UNRESOLVED_TRANSITION` until a determination names
+*that* transition. The seeded pilot carries A14 end to end: a CTO printed
+2019–2020, the generic continuing-validity note, a renewal-pending order and an
+exemption cancelled by its issuer, so `python3 -m app.authority instruments`
+refuses with exit 3 until the reviewer records a documented determination
+([docs/pr-33.md](docs/pr-33.md), ADR 47).
+
+```bash
+python3 -m app.authority instruments            # six-dimension scope + validity, exit 3 while unestablished
+python3 -m app.authority scope                  # route assessment, dimension by dimension
+python3 -m app.authority determine INS-… --basis-ref "Determination …"   # the A14 cure
+python3 -m app.authority history INS-…          # the supersession chain
+```
 
 ## Repository contents
 

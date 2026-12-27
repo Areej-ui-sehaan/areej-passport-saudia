@@ -154,7 +154,13 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/profiles/{profile_id}/versions",
             lambda a, p, q, b: (200, {"items": authority.list_versions(self.store, a, p["profile_id"])}))
         r("POST", "/v1/instruments", self.record_instrument)
+        r("GET", "/v1/instruments", self.list_instruments_route)
+        r("GET", "/v1/instruments/{instrument_id}", self.get_instrument_route)
+        r("GET", "/v1/instruments/{instrument_id}/chain", self.instrument_chain_route)
+        r("POST", "/v1/instruments/{instrument_id}/cancel",
+          self.cancel_instrument_route)
         r("POST", "/v1/findings", self.record_finding)
+        r("POST", "/v1/scope-determinations", self.record_scope_determination_route)
         r("POST", "/v1/evidence-docs", self.record_evidence_doc)
         r("POST", "/v1/assessments", self.run_assessment)
         r("GET", "/v1/assessments", self.list_assessments)
@@ -683,7 +689,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             k: body.get(k) for k in
             ("receiving_point", "route", "timezone_name", "instrument_ref",
              "effective_from", "effective_to", "official_channel",
-             "suspension_scope", "assets")} | {"change_reason": body.get("change_reason")})
+             "suspension_scope", "assets", "jurisdiction")} |
+            {"change_reason": body.get("change_reason")})
 
     def record_instrument(self, actor, params, query, body):
         return 201, authority.record_instrument(self.store, actor, **{
@@ -691,13 +698,46 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             ("profile_version_id", "issuer_ref", "instrument_type", "source_ref",
              "holder_org_id", "parcel_ref", "phase", "point_ref", "stream_category",
              "validity_mode", "printed_valid_from", "printed_valid_to",
-             "supersedes_id", "instrument_status") if body.get(k) is not None})
+             "supersedes_id", "instrument_status", "jurisdiction",
+             "transition_state", "transition_ref") if body.get(k) is not None})
+
+    def list_instruments_route(self, actor, params, query, body):
+        vid = query.get("profile_version_id")
+        if not vid:
+            raise validation("profile_version_id query parameter is required.")
+        items = authority.list_instruments(self.store, actor, vid)
+        return 200, {"items": items, "visible_count": len(items)}
+
+    def get_instrument_route(self, actor, params, query, body):
+        return 200, authority.get_instrument(self.store, actor,
+                                             params["instrument_id"])
+
+    def instrument_chain_route(self, actor, params, query, body):
+        return 200, authority.instrument_chain(self.store, actor,
+                                               params["instrument_id"])
+
+    def cancel_instrument_route(self, actor, params, query, body):
+        return 201, authority.cancel_instrument(
+            self.store, actor, params["instrument_id"],
+            basis_ref=body.get("basis_ref") or "",
+            reason=body.get("reason") or "",
+            effective_from=body.get("effective_from"))
+
+    def record_scope_determination_route(self, actor, params, query, body):
+        return 201, authority.record_scope_determination(
+            self.store, actor, **{
+                k: body.get(k) for k in
+                ("profile_version_id", "instrument_id", "basis_ref", "decision",
+                 "obligation", "jurisdiction", "holder_org_id", "parcel_ref",
+                 "phase", "point_ref", "stream_category", "transition_ref")
+                if body.get(k) is not None})
 
     def record_finding(self, actor, params, query, body):
         return 201, authority.record_finding(self.store, actor, **{
             k: body.get(k) for k in
             ("profile_version_id", "decision", "instrument_id", "phase", "point_ref",
-             "stream_category", "basis_ref", "basis_kind", "obligation")
+             "stream_category", "basis_ref", "basis_kind", "obligation",
+             "jurisdiction", "holder_org_id", "parcel_ref", "transition_ref")
             if body.get(k) is not None})
 
     def record_evidence_doc(self, actor, params, query, body):
@@ -710,7 +750,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
     def run_assessment(self, actor, params, query, body):
         return 201, authority.evaluate(
             self.store, actor, profile_version_id=body.get("profile_version_id"),
-            stream_category=body.get("stream_category") or "")
+            stream_category=body.get("stream_category") or "",
+            jurisdiction=body.get("jurisdiction") or "",
+            holder_org_id=body.get("holder_org_id"),
+            parcel_ref=body.get("parcel_ref") or "")
 
     def list_assessments(self, actor, params, query, body):
         vid = query.get("profile_version_id")
@@ -1157,7 +1200,7 @@ def _profile_kwargs(body):
     keys = ("project_id", "programme", "facility_id", "parcel_ref", "phase",
             "receiving_point", "route", "timezone_name", "instrument_ref",
             "effective_from", "effective_to", "official_channel",
-            "suspension_scope", "assets", "change_reason")
+            "suspension_scope", "assets", "change_reason", "jurisdiction")
     out = {k: body.get(k) for k in keys if body.get(k) is not None}
     return out
 
