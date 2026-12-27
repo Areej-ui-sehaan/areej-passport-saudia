@@ -13,12 +13,13 @@ import os
 import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
-from . import (actuals, auth, authority, cases, closeout, custody, disclosure, disputes,
+from . import (accessibility, actuals, auth, authority, cases, closeout, custody,
+               disclosure, disputes,
                evidence, escalation, exit_delivery, export_package, followups, holds,
                native_evidence, policies, projects, retention, reviews, signing,
-               status as statussvc, submissions, transport, verify as verifiersvc)
+               status as statussvc, submissions, transport, ui,
+               verify as verifiersvc)
 from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
@@ -33,7 +34,6 @@ from .http_pr30 import Pr30Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
-STATIC_DIR = Path(__file__).parent / "static"
 SENSITIVE_PATHS = ("/accept", "/dev/sessions")
 
 
@@ -118,7 +118,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
     def _register(self):
         r = self.route
         r("GET", "/health", self.health, auth_required=False)
-        r("GET", "/v1/dev/users", self.dev_users)
+        # The accessible sign-in panel needs the fictional demo identities
+        # before it holds a session; the handler refuses outside dev mode.
+        r("GET", "/v1/dev/users", self.dev_users, auth_required=False)
         r("POST", "/v1/dev/sessions", self.dev_session, auth_required=False)
         r("POST", "/v1/organisations", self.create_org, auth_required=False)
         r("GET", "/v1/organisations/{org_id}", self.get_org)
@@ -324,6 +326,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/disputes/{dispute_id}/counterstatement", self.record_counterstatement)
         r("POST", "/v1/disputes/{dispute_id}/assign-reviewer", self.assign_dispute_reviewer)
         r("POST", "/v1/disputes/{dispute_id}/resolve", self.resolve_dispute)
+        # PR-31 access (PRD 11): the structural WCAG 2.2 AA report over the
+        # core paths this server serves.  It reads markup, never case data.
+        r("GET", "/v1/accessibility/audit",
+          lambda a, p, q, b: (200, accessibility.audit_pages()))
         # PR-24..PR-28 evidence access and disclosure (PRD 10 / 16 / 23).
         r("POST", "/v1/projects/{project_id}/exports", self.build_export)
         r("GET", "/v1/projects/{project_id}/exports", self.list_exports)
@@ -463,7 +469,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-30", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-31", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -1105,11 +1111,24 @@ def make_handler(store: Store, dev_mode: bool):
             body = self.rfile.read(length) if length else b""
             path = urllib.parse.urlparse(self.path).path
             # The UI is the only non-API surface; it exposes no data itself,
-            # all data flows through authenticated /v1 calls.
+            # all data flows through authenticated /v1 calls.  The pages are
+            # rendered by app.ui so their accessible structure is checked by
+            # the same code the tests and /v1/accessibility/audit read.
             if method == "GET" and path in ("/", "/index.html"):
-                page = STATIC_DIR / "index.html"
-                data = page.read_bytes() if page.exists() else b"<h1>Batch Passport</h1>"
-                self._send(200, data, "text/html; charset=utf-8")
+                self._send(200, ui.render_index().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path in ("/app", "/app/"):
+                self._send(200, ui.render_index().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path == "/app/audit":
+                self._send(200, accessibility.report_page().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path in ui.PAGES:
+                self._send(200, ui.PAGES[path]().encode("utf-8"),
+                           "text/html; charset=utf-8")
                 return
             try:
                 status, payload = router.dispatch(method, self.path, self.headers, body)

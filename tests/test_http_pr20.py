@@ -62,7 +62,7 @@ class TestPr20Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-30")
+        self.assertEqual(body["release"], "pr-31")
 
     def test_unverified_relied_decision_no_cover_over_http(self):
         preparer_tok = self.dev_token(ASHA, EPC_ORG)
