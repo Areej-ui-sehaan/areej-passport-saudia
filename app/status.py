@@ -12,7 +12,7 @@ mints new check runs or assessments.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from . import cases, holds as holdsvc, projects
@@ -45,8 +45,20 @@ def _parse_cap(raw):
     return vol.litres
 
 
-def _bound(raw):
-    return parse_instant(raw, "window_bound") if raw else None
+def _bound(raw, *, is_end=False):
+    """Window bound -> instant (ADR 22; mirrors ADR 21 semantics):
+    instants pass through parse_instant, date bounds are whole days —
+    `from` at 00:00 UTC, `to` exclusive at next midnight.  Decisions
+    recorded with date bounds (PR-16) must compute, not crash, here."""
+    if not raw:
+        return None
+    text = str(raw)
+    if "T" in text:
+        return parse_instant(text, "window_bound")
+    d = date.fromisoformat(text)
+    if is_end:
+        d = d + timedelta(days=1)
+    return datetime.combine(d, time.min, tzinfo=timezone.utc)
 
 
 def _latest_assessment(store: Store, project_id):
@@ -156,14 +168,15 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
 
     # ---- decisions for the exact revision (and other revisions, as history)
     decisions = [dict(r) for r in store.q(
-        "SELECT * FROM decisions WHERE revision_id=? ORDER BY created_at, id",
+        "SELECT * FROM decisions WHERE revision_id=? "
+        "ORDER BY created_at, rowid",
         (selected_revision_id,))] if selected_revision_id else []
     for d in decisions:
         d["conditions"] = json.loads(d.pop("conditions_json") or "[]")
         d["is_authorisation"] = bool(d["is_authorisation"])
     other_decisions = [dict(r) for r in store.q(
         "SELECT * FROM decisions WHERE revision_id IN (SELECT id FROM batch_revisions "
-        "WHERE batch_id=?) AND revision_id<>? ORDER BY created_at, id",
+        "WHERE batch_id=?) AND revision_id<>? ORDER BY created_at, rowid",
         (batch_id, selected_revision_id or ""))]
     verified = [d for d in decisions if d["verification_status"] == "verified"]
     auth_decisions = [d for d in verified if d.get("is_authorisation")]
@@ -234,17 +247,10 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
     pol = None
     try:
         from . import policies as policysvc
-        pol = policysvc.active_policy(store, event_class=event_class or None, as_of=as_of_dt) \
-            if event_class else None
-        if pol is None and ev_class:
-            # Fall back to the policy whose event class matches the batch.
-            for cand in store.q("SELECT * FROM policy_versions WHERE status='active' "
-                                "ORDER BY created_at DESC"):
-                if cand["event_class"] == ev_class:
-                    pol = dict(cand)
-                    break
-        if pol is None:
-            pol = policysvc.active_policy(store, event_class="", as_of=as_of_dt)
+        # Bound-respecting resolution only (ADR 22): a future-effective
+        # version must never become current through a fallback scan.
+        pol = policysvc.active_policy(store, event_class=ev_class,
+                                      as_of=as_of_dt)
     except Exception:
         pol = None
     if pol is None:
@@ -254,7 +260,8 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
     latest_run = None
     if selected_revision_id:
         run_row = store.q1(
-            "SELECT * FROM check_runs WHERE revision_id=? ORDER BY created_at DESC, id DESC LIMIT 1",
+            "SELECT * FROM check_runs WHERE revision_id=? "
+            "ORDER BY created_at DESC, rowid DESC LIMIT 1",
             (selected_revision_id,))
         if run_row:
             latest_run = dict(run_row)
@@ -291,7 +298,7 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
                                       decision_id=d["id"], condition=c.get("code"),
                                       description=c.get("description")))
         start = _bound(d.get("effective_from"))
-        end = _bound(d.get("effective_to"))
+        end = _bound(d.get("effective_to"), is_end=True)
         if start and as_of_dt < start:
             future.append(_reason("AUTHORISATION_STARTS_IN_FUTURE",
                                   "The confirmed authorisation window has not yet begun.",
@@ -485,7 +492,7 @@ def _histories(store: Store, batch, revision_id, leading, applicable_auth,
 
 def list_statuses(store: Store, actor: Actor, *, project_id=None, as_of=None,
                   event_class="") -> list:
-    rows = store.q("SELECT * FROM batches ORDER BY created_at, id")
+    rows = store.q("SELECT * FROM batches ORDER BY created_at, rowid")
     out = []
     for b in rows:
         if project_id and b["project_id"] != project_id:
@@ -554,5 +561,6 @@ def get_snapshot(store: Store, actor: Actor, snapshot_id) -> dict:
 def list_snapshots(store: Store, actor: Actor, batch_id) -> list:
     cases.require_batch_access(store, actor, batch_id)
     return [_public_snapshot(store, dict(r)) for r in store.q(
-        "SELECT * FROM status_snapshots WHERE batch_id=? ORDER BY created_at, id",
+        "SELECT * FROM status_snapshots WHERE batch_id=? "
+        "ORDER BY created_at, rowid",
         (batch_id,))]
