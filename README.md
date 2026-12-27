@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1009 automated tests
+python3 -m unittest discover -s tests -v          # 1028 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -407,6 +407,32 @@ inapplicability awaiting its second officer
 ```bash
 python3 -m app.authority scope                              # three dimensions + supports + every reason
 python3 -m app.authority scope --event-ref "EVT-DEMO-1 (fictional)"   # one event's decision applies
+```
+
+## Implementation — PR 35: Quantities and time (the text as written, the day as lived)
+
+[docs/pr-35.md](docs/pr-35.md) describes PRD §20/§21's quantities-and-time row and
+A16. A quantity is stored as the text as written *and* its canonical litres, and
+every read path returns both: a batch opening of `1,20,000 L` reads back as
+`1,20,000 L` with `120 kL` and `120 m³` beside it (`quantity_view`), and malformed
+western grouping is refused rather than corrected — a repaired number is a
+different number. A rate is never substituted for a quantity:
+`120 KLD` parses as a rate with no litres and any quantity position refuses it
+with `422 RATE_IS_NOT_A_QUANTITY` naming the raw text, the rate unit and
+`interval_required_for_a_rate`; it becomes a volume only across an interval
+somebody stated (`rate_for_window`, `derive_volume_from_rate`). Instants are
+stored in UTC and rendered in IST — `07 Oct 2026 16:40 IST` is
+`2026-10-07T11:10:00Z` — and each execution report records the local reporting
+window it belongs to at write time (`reporting_day`, `window_start_utc`,
+`window_end_utc`), so a 00:10 IST receipt is filed on that local day rather than
+on the previous UTC one; `in_window` is half-open, and a report spanning local
+midnight says `crosses_local_day: true` instead of leaving it to be inferred. The
+phone's receipt names its reporting day and shows the grouped volume
+([docs/pr-35.md](docs/pr-35.md), ADR 49).
+
+```bash
+python3 -c "from app.quantities import *; print(render_quantity(120000,'L'), render_quantity(120000,'kL'), render_quantity(120000,'m³'))"
+python3 -c "from app.quantities import *; print(render_ist('2026-10-07T11:10:00Z'), window_label('2026-10-08T00:10:00+05:30'))"
 ```
 
 ## Repository contents

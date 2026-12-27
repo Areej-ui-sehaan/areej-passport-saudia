@@ -23,7 +23,8 @@ from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
 from .quantities import (parse_volume, parse_decimal, parse_numeric_value,
                          litres_to_str, is_rate_unit, RATE_UNITS, VOLUME_UNITS,
-                         derive_volume_from_rate, coerce_state)
+                         derive_volume_from_rate, coerce_state, quantity_view,
+                         render_ist, reporting_window, window_label)
 from .util import new_id, now_iso, parse_instant
 
 ASSET_TYPES = {"SYSTEM", "TANK", "VALVE", "POINT", "SOURCE"}
@@ -81,13 +82,21 @@ def _validate_responsible_person(store: Store, responsible_person_id):
 
 
 def _parse_opening(opening_litres_raw):
+    """Return ``(litres, raw_text, unit)``; the original text is never lost."""
     if opening_litres_raw is None or not str(opening_litres_raw).strip():
-        return None
+        return None, None, ""
     vol = parse_volume(str(opening_litres_raw))
     if vol.is_rate:
-        raise validation("A batch opening volume cannot be a rate unit.",
-                         field="opening_litres_raw")
-    return litres_to_str(vol.litres)
+        # A16: "120 KLD" is a rate, never a quantity.  Substituting it for an
+        # opening volume would invent a figure the reporter never stated; the
+        # refusal names the unit and keeps the original text.
+        raise validation(
+            "A batch opening volume cannot be a rate unit; a daily rate is not a "
+            "quantity until it is applied to a reporting window.",
+            code="RATE_IS_NOT_A_QUANTITY", field="opening_litres_raw",
+            raw=str(opening_litres_raw), rate_unit=vol.unit,
+            interval_required_for_a_rate=True)
+    return litres_to_str(vol.litres), str(opening_litres_raw).strip(), vol.unit
 
 
 def _coerce_opening_state(opening_state):
@@ -98,7 +107,8 @@ def _coerce_opening_state(opening_state):
 
 def _mint_batch(store: Store, actor: Actor, *, project_id, opening, state,
                 event_purpose, responsible_person_id, source,
-                physical_boundary, lineage=None) -> str:
+                physical_boundary, lineage=None, opening_raw=None,
+                opening_unit="") -> str:
     """Insert batch + revision 1 atomically; with ``lineage`` also records
     the prior-batch link so a physical change keeps its predecessor."""
     batch_id = new_id("BAT")
@@ -107,18 +117,19 @@ def _mint_batch(store: Store, actor: Actor, *, project_id, opening, state,
         conn.execute(
             "INSERT INTO batches(id,project_id,opening_litres,opening_state,"
             "event_purpose,responsible_person_id,status,created_by_org,"
-            "created_by_person,created_at,current_revision_no) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,1)",
+            "created_by_person,created_at,current_revision_no,opening_raw,"
+            "opening_unit) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)",
             (batch_id, project_id, opening, state, event_purpose,
              responsible_person_id, "draft", actor.acting_org_id,
-             actor.person_id, now_iso()))
+             actor.person_id, now_iso(), opening_raw, opening_unit or ""))
         conn.execute(
             "INSERT INTO batch_revisions(id,batch_id,revision_no,kind,change_reason,"
             "source,physical_boundary,created_by_person,created_at) "
             "VALUES(?,?,1,'material','Initial draft',?,?,?,?)",
             (rev_id, batch_id, source, physical_boundary,
              actor.person_id, now_iso()))
-        payload = {"opening_litres": opening, "state": state}
+        payload = {"opening_litres": opening, "state": state,
+                   "opening_raw": opening_raw, "opening_unit": opening_unit or ""}
         action = "BATCH_REGISTERED"
         if lineage:
             conn.execute(
@@ -142,13 +153,14 @@ def create_batch(store: Store, actor: Actor, *, project_id, opening_litres_raw=N
                  source="", physical_boundary="") -> dict:
     projects.accessible_project_or_404(store, actor, project_id)
     auth.check_action(store, actor, "batch_create", project_id=project_id)
-    opening = _parse_opening(opening_litres_raw)
+    opening, opening_raw, opening_unit = _parse_opening(opening_litres_raw)
     state = _coerce_opening_state(opening_state)
     responsible = _validate_responsible_person(store, responsible_person_id)
     batch_id = _mint_batch(
         store, actor, project_id=project_id, opening=opening, state=state,
         event_purpose=_text(event_purpose), responsible_person_id=responsible,
-        source=_text(source), physical_boundary=_text(physical_boundary))
+        source=_text(source), physical_boundary=_text(physical_boundary),
+        opening_raw=opening_raw, opening_unit=opening_unit)
     return get_batch(store, actor, batch_id)
 
 
@@ -170,7 +182,7 @@ def create_related_batch(store: Store, actor: Actor, *, prior_batch_id,
         raise validation("relation is not recognised.",
                          allowed=sorted(RELATED_RELATIONS))
     responsible = _validate_responsible_person(store, responsible_person_id)
-    opening = _parse_opening(opening_litres_raw)
+    opening, opening_raw, opening_unit = _parse_opening(opening_litres_raw)
     state = _coerce_opening_state(opening_state)
     cur = store.q1(
         "SELECT source, physical_boundary FROM batch_revisions WHERE batch_id=? "
@@ -183,7 +195,8 @@ def create_related_batch(store: Store, actor: Actor, *, prior_batch_id,
         physical_boundary=_text(physical_boundary)
         or (cur["physical_boundary"] if cur else ""),
         lineage={"prior_batch_id": prior["id"], "relation": relation,
-                 "reason": _text(reason)})
+                 "reason": _text(reason)},
+        opening_raw=opening_raw, opening_unit=opening_unit)
     return get_batch(store, actor, batch_id)
 
 
@@ -231,6 +244,11 @@ def add_revision(store: Store, actor: Actor, *, batch_id, kind="material",
 
 def get_batch(store: Store, actor: Actor, batch_id) -> dict:
     batch = require_batch_access(store, actor, batch_id)
+    # PR-35/A16: the opening volume keeps its original text and gains its
+    # renderings (1,20,000 L = 120 kL = 120 m3), derived from the stored litres.
+    batch["opening"] = quantity_view(
+        batch.get("opening_litres"), raw=batch.get("opening_raw"),
+        unit=batch.get("opening_unit") or "L")
     batch["revisions"] = list_revisions(store, actor, batch_id)
     batch["remaining_opening_litres"] = remaining_parent_volume(store, batch_id)
     batch["lineage"] = batch_lineage(store, actor, batch_id)
@@ -247,6 +265,9 @@ def get_revision(store: Store, actor: Actor, revision_id) -> dict:
         "SELECT * FROM batch_assets WHERE revision_id=?", (revision_id,))]
     q = store.q1("SELECT * FROM batch_quantities WHERE revision_id=?", (revision_id,))
     out["quantity"] = dict(q) if q else None
+    if out["quantity"]:
+        out["quantity"]["presentation"] = quantity_view(
+            q["requested_litres"], raw=q["requested_raw"], unit=q["unit"] or "L")
     out["declarations"] = [dict(r) for r in store.q(
         "SELECT * FROM batch_declarations WHERE revision_id=?", (revision_id,))]
     out["declaration_assertion"] = get_declaration_assertion(store, revision_id)
