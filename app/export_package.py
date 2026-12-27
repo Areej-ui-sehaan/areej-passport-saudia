@@ -221,7 +221,11 @@ def key_material(store: Store, key_id: str) -> dict | None:
         return None
     return {"key_id": row["id"], "org_id": row["org_id"],
             "purpose": row["purpose"], "key": row["secret"],
-            "key_digest": row["key_digest"], "algorithm": "HMAC-SHA256-PILOT"}
+            "key_digest": row["key_digest"], "algorithm": "HMAC-SHA256-PILOT",
+            # The verifier resolves trust at the stated signing instant, so
+            # the policy states when this key existed (PRD 16 / PR-25).
+            "valid_from": row["created_at"], "valid_to": None,
+            "revoked_at": None}
 
 
 def trust_policy(store: Store, key_ids) -> dict:
@@ -766,7 +770,9 @@ network access.
    `signed_content: true` and compare it with `index.content_digest`.
 3. Verify `proof/index-signature.json` against a trust policy handed over
    through an independent administrative channel. A key that appears only
-   inside this archive is not trusted.
+   inside this archive is not trusted. Resolve the policy entry that was
+   valid at the stated signing instant (`signed_at`), not simply the newest
+   one, and report a key that was not valid then as an explicit unknown.
 4. Resolve timestamp trust from the same policy. Missing timestamp trust is
    reported as an explicit unknown, never as verified.
 5. Check every supplied file's length and SHA-256 digest before use.

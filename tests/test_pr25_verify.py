@@ -210,3 +210,102 @@ class TestFreshness(VerifyFixture):
         self.assertEqual(result["outcome"], "FAILED_INTEGRITY")
         self.assertIn("JOURNAL_HEAD_MISMATCH",
                       {r["code"] for r in result["reasons"]})
+
+
+class TestSigningTimeTrust(VerifyFixture):
+    """PRD 16: resolve trust at the stated signing time, not "now"."""
+
+    def signature(self):
+        return json.loads(self.files["proof/index-signature.json"].decode())
+
+    def key_id(self):
+        return self.signature()["key_id"]
+
+    def windowed(self, **window):
+        material = {"key": self.policy["keys"][self.key_id()]["key"],
+                    "key_digest": self.signature()["key_digest"]}
+        material.update(window)
+        return {"keys": {self.key_id(): material}, "tsa": dict(self.policy["tsa"])}
+
+    def test_key_not_yet_valid_at_signing_time_is_unknown(self):
+        result = self.result(trust_policy=self.windowed(valid_from="2030-01-01T00:00:00Z"))
+        self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
+        self.assertIn("SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME",
+                      {r["code"] for r in result["reasons"]})
+        self.assertEqual(result["verdicts"]["signer_identity"], "unknown")
+        self.assertEqual(result["resolved_trust"]["signer"]["state"],
+                         "not_valid_at_signing_time")
+
+    def test_key_expired_before_signing_is_unknown(self):
+        result = self.result(trust_policy=self.windowed(valid_to="2020-01-01T00:00:00Z"))
+        self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
+        self.assertIn("SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME",
+                      {r["code"] for r in result["reasons"]})
+
+    def test_key_revoked_before_signing_is_untrusted(self):
+        result = self.result(trust_policy=self.windowed(revoked_at="2020-06-01T00:00:00Z"))
+        self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
+        self.assertIn("SIGNER_KEY_REVOKED_BEFORE_SIGNING",
+                      {r["code"] for r in result["reasons"]})
+
+    def test_key_revoked_after_signing_still_verifies_the_archive(self):
+        result = self.result(trust_policy=self.windowed(revoked_at="2030-06-01T00:00:00Z"),
+                             witnessed_checkpoint=self.checkpoint)
+        self.assertEqual(result["outcome"], "VERIFIED_WITHIN_SCOPE", result)
+        self.assertEqual(result["verdicts"]["signer_identity"], "verified")
+
+    def test_rotated_key_is_resolved_by_its_window(self):
+        material = {"key": self.policy["keys"][self.key_id()]["key"],
+                    "key_digest": self.signature()["key_digest"]}
+        expired = dict(material, valid_to="2020-01-01T00:00:00Z")
+        valid = dict(material, valid_from="2025-01-01T00:00:00Z",
+                     valid_to="2027-01-01T00:00:00Z")
+        policy = {"keys": {self.key_id(): [expired, valid]},
+                  "tsa": dict(self.policy["tsa"])}
+        result = self.result(trust_policy=policy, witnessed_checkpoint=self.checkpoint)
+        self.assertEqual(result["outcome"], "VERIFIED_WITHIN_SCOPE", result)
+
+    def test_windowed_policy_without_a_signing_instant_is_unknown(self):
+        signature = self.signature()
+        signature.pop("signed_at")
+        files = self.repack("proof/index-signature.json",
+                            json.dumps(signature, sort_keys=True, indent=2).encode())
+        result = self.result(files, trust_policy=self.windowed(
+            valid_from="2020-01-01T00:00:00Z"))
+        self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
+        self.assertIn("SIGNING_TIME_UNKNOWN", {r["code"] for r in result["reasons"]})
+
+    def test_timestamp_before_signing_is_failed_integrity(self):
+        signature = self.signature()
+        signature["signed_at"] = "2027-06-01T00:00:00Z"
+        files = self.repack("proof/index-signature.json",
+                            json.dumps(signature, sort_keys=True, indent=2).encode())
+        result = self.result(files)
+        self.assertEqual(result["outcome"], "FAILED_INTEGRITY")
+        self.assertIn("TIMESTAMP_BEFORE_SIGNING",
+                      {r["code"] for r in result["reasons"]})
+
+    def test_timestamp_authority_window_is_checked_at_timestamp_time(self):
+        tsa_key = self.package["timestamp"]["tsa_key_id"]
+        material = dict(self.policy["tsa"][tsa_key], valid_to="2020-01-01T00:00:00Z")
+        policy = {"keys": dict(self.policy["keys"]), "tsa": {tsa_key: material}}
+        result = self.result(trust_policy=policy)
+        self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
+        self.assertIn("TSA_NOT_VALID_AT_TIMESTAMP_TIME",
+                      {r["code"] for r in result["reasons"]})
+        self.assertEqual(result["resolved_trust"]["tsa"]["state"],
+                         "not_valid_at_signing_time")
+
+    def test_policy_from_the_store_states_the_key_window(self):
+        material = self.policy["keys"][self.key_id()]
+        self.assertTrue(material.get("valid_from"))
+        result = self.result(witnessed_checkpoint=self.checkpoint)
+        self.assertEqual(result["outcome"], "VERIFIED_WITHIN_SCOPE")
+
+    def test_newest_known_sequence_is_reported(self):
+        result = self.result(witnessed_checkpoint={
+            "seq": self.package["as_of_seq"] + 3, "digest": "c" * 64})
+        self.assertEqual(result["outcome"], "HISTORICAL_ONLY")
+        self.assertEqual(result["newest_known_seq"], self.package["as_of_seq"] + 3)
+        result = self.result(witnessed_checkpoint=self.checkpoint)
+        self.assertEqual(result["newest_known_seq"], self.package["as_of_seq"])

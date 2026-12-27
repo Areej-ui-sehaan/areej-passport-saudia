@@ -1,6 +1,6 @@
 # ADR 31 — Retention by record class and holding party (PR-26)
 
-**Status:** accepted · implemented (482 tests) · **PR:** PR-26
+**Status:** accepted · implemented (535 tests) · **PR:** PR-26
 (`app/retention.py`) · **See also:** ADR 20 (protective holds), ADR 32
 (disclosure classes), ADR 33 (exit)
 

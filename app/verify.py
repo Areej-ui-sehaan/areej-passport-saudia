@@ -30,6 +30,11 @@ from .util import canonical_json, now_iso, sha256_hex
 VERIFIER_VERSION = "bp-verify/1.0"
 FORMAT_VERSION = "batch-passport-export/1"
 
+#: Archive format versions this verifier accepts, with the profiles each one
+#: may declare.  A format that is not listed is refused rather than guessed
+#: at, and publication requires a fixture per entry (PRD 16 / A08).
+SUPPORTED_FORMATS = {FORMAT_VERSION: ("FULL", "REDACTED")}
+
 REQUIRED_ENTRIES = [
     "case/case.json",
     "proof/signed-manifests.json",
@@ -68,18 +73,98 @@ def load_directory(path: str) -> dict:
     return files
 
 
-def _policy_key(policy, key_id):
+def _policy_candidates(policy, key_id) -> list:
+    """Every trust-policy entry for ``key_id`` (rotation keeps several).
+
+    The same key id may appear more than once with different validity
+    windows — a rotation or renewal.  Resolution therefore returns the
+    candidate that was valid at the stated signing time rather than the
+    first one found (PRD 16, "resolve trust at the stated signing time").
+    """
     if not isinstance(policy, dict):
-        return None
+        return []
+    found = []
     for bucket in ("keys", "tsa", "roots"):
         entries = policy.get(bucket) or {}
         if isinstance(entries, dict) and key_id in entries:
-            return entries[key_id]
+            value = entries[key_id]
+            for item in (value if isinstance(value, list) else [value]):
+                if item:
+                    found.append(item)
         if isinstance(entries, list):
             for item in entries:
                 if isinstance(item, dict) and item.get("key_id") == key_id:
-                    return item
-    return None
+                    found.append(item)
+    return found
+
+
+def _policy_key(policy, key_id):
+    candidates = _policy_candidates(policy, key_id)
+    return candidates[0] if candidates else None
+
+
+def _instant(value):
+    """Tolerant ISO-8601 instant parse for archive and policy claims."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        from datetime import datetime
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _material_window(material) -> dict:
+    if not isinstance(material, dict):
+        return {"valid_from": None, "valid_to": None, "revoked_at": None}
+    return {"valid_from": material.get("valid_from"),
+            "valid_to": material.get("valid_to"),
+            "revoked_at": material.get("revoked_at")}
+
+
+def _window_state(window: dict, when) -> str:
+    """``ok`` / ``before_validity`` / ``after_validity`` / ``revoked`` / ``no_window``."""
+    start, end, revoked = (_instant(window.get("valid_from")),
+                           _instant(window.get("valid_to")),
+                           _instant(window.get("revoked_at")))
+    if start is None and end is None and revoked is None:
+        return "no_window"
+    if when is None:
+        return "time_unknown"
+    if revoked is not None and revoked <= when:
+        return "revoked"
+    if start is not None and when < start:
+        return "before_validity"
+    if end is not None and when > end:
+        return "after_validity"
+    return "ok"
+
+
+def _resolve_trust(policy, key_id, when):
+    """Pick the candidate valid at ``when``.
+
+    Returns ``(material, state, window)`` where ``state`` is one of
+    ``trusted``, ``no_root``, ``time_unknown``, ``not_valid_at_signing_time``
+    or ``revoked_before_signing``.  A candidate without any window keeps the
+    older always-valid behaviour so previously issued policies still work.
+    """
+    candidates = _policy_candidates(policy, key_id)
+    if not candidates:
+        return None, "no_root", None
+    windowed = [(m, _window_state(_material_window(m), when)) for m in candidates]
+    for material, state in windowed:
+        if state in ("ok", "no_window"):
+            return material, "trusted", _material_window(material)
+    states = {state for _m, state in windowed}
+    if "time_unknown" in states and len(states) == 1:
+        return None, "time_unknown", None
+    if "revoked" in states:
+        return None, "revoked_before_signing", None
+    return None, "not_valid_at_signing_time", None
 
 
 def _secret(material):
@@ -148,7 +233,7 @@ FAILED_CODES = {
     "CONTENT_DIGEST_MISMATCH", "DIGEST_MISMATCH", "LENGTH_MISMATCH",
     "EXECUTABLE_CONTENT", "SIGNATURE_INVALID", "SIGNATURE_UNPARSEABLE",
     "SIGNATURE_SCOPE_MISMATCH", "TIMESTAMP_UNPARSEABLE", "TIMESTAMP_SCOPE_MISMATCH",
-    "TIMESTAMP_TOKEN_INVALID", "EVENT_DIGEST_MISMATCH", "EVENT_LINK_MISMATCH",
+    "TIMESTAMP_TOKEN_INVALID", "TIMESTAMP_BEFORE_SIGNING", "EVENT_DIGEST_MISMATCH", "EVENT_LINK_MISMATCH",
     "EVENT_ORDER_INVALID", "EVENT_HEAD_MISMATCH", "CUTOFF_MISMATCH",
     "JOURNAL_HEAD_MISMATCH", "WITNESSED_DIGEST_MISMATCH",
 }
@@ -174,6 +259,8 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
         "content_digest": None,
         "cutoff_seq": None,
         "witnessed_seq": None,
+        "newest_known_seq": None,
+        "resolved_trust": {"signer": None, "tsa": None},
         "verified_at": now_iso(),
     }
 
@@ -298,6 +385,7 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
             verdicts["signer_identity"] = "failed"
             fail("SIGNATURE_UNPARSEABLE", "The detached signature is not valid JSON.")
     signer_evidence = _load_json(files.get("proof/signer-evidence.json"))
+    signing_time = None
     if signature is not None:
         key_id = signature.get("key_id")
         if signature.get("content_digest") != index.get("content_digest"):
@@ -308,13 +396,29 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
             verdicts["signer_identity"] = _degrade(verdicts["signer_identity"], "unknown")
             fail("KEY_SUBSTITUTION",
                  "The archived signer evidence does not match the signing key.")
-        material = _policy_key(trust_policy, key_id)
-        if material is None:
+        signing_time = _instant(signature.get("signed_at"))
+        material, trust_state, window = _resolve_trust(trust_policy, key_id, signing_time)
+        result["resolved_trust"]["signer"] = {
+            "key_id": key_id, "resolved_at": signature.get("signed_at"),
+            "state": trust_state, "window": window}
+        if trust_state != "trusted":
             verdicts["signer_identity"] = _degrade(verdicts["signer_identity"], "unknown")
+        if trust_state == "no_root":
             fail("SIGNER_ROOT_NOT_TRUSTED",
                  "The signer root is not in the externally provisioned trust policy; "
                  "a root supplied only by the archive cannot establish trust.")
-        else:
+        elif trust_state == "time_unknown":
+            fail("SIGNING_TIME_UNKNOWN",
+                 "The archive states no signing instant, so a windowed trust entry "
+                 "cannot be resolved; trust stays unknown.")
+        elif trust_state == "not_valid_at_signing_time":
+            fail("SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME",
+                 "The signer key was not valid at the stated signing time under the "
+                 "externally provisioned trust policy.")
+        elif trust_state == "revoked_before_signing":
+            fail("SIGNER_KEY_REVOKED_BEFORE_SIGNING",
+                 "The signer key was already revoked at the stated signing time.")
+        if trust_state == "trusted":
             claimed = _material_digest(material)
             if claimed and signature.get("key_digest") and claimed != signature["key_digest"]:
                 verdicts["signer_identity"] = _degrade(verdicts["signer_identity"], "unknown")
@@ -351,14 +455,36 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
             verdicts["time_evidence"] = _degrade(verdicts["time_evidence"], "failed")
             fail("TIMESTAMP_SCOPE_MISMATCH",
                  "The timestamp does not cover this package's content digest.")
+        timestamped_time = _instant(timestamp.get("timestamped_at"))
+        if signing_time is not None and timestamped_time is not None \
+                and timestamped_time < signing_time:
+            verdicts["time_evidence"] = _degrade(verdicts["time_evidence"], "failed")
+            fail("TIMESTAMP_BEFORE_SIGNING",
+                 "The archive timestamp precedes the stated signing instant.")
         tsa_key_id = timestamp.get("tsa_key_id")
-        tsa_material = _policy_key(trust_policy, tsa_key_id)
-        if tsa_material is None:
+        tsa_material, tsa_state, tsa_window = _resolve_trust(
+            trust_policy, tsa_key_id, timestamped_time)
+        result["resolved_trust"]["tsa"] = {
+            "key_id": tsa_key_id, "resolved_at": timestamp.get("timestamped_at"),
+            "state": tsa_state, "window": tsa_window}
+        if tsa_state != "trusted":
             verdicts["time_evidence"] = _degrade(verdicts["time_evidence"], "unknown")
+        if tsa_state == "no_root":
             fail("TSA_ROOT_NOT_TRUSTED",
                  "The timestamp authority is not in the externally provisioned "
                  "trust policy; timestamp trust is unknown.")
-        else:
+        elif tsa_state == "time_unknown":
+            fail("TIMESTAMP_TIME_UNKNOWN",
+                 "The timestamp states no instant, so a windowed trust entry cannot "
+                 "be resolved; timestamp trust stays unknown.")
+        elif tsa_state == "not_valid_at_signing_time":
+            fail("TSA_NOT_VALID_AT_TIMESTAMP_TIME",
+                 "The timestamp authority was not valid at the stated timestamp time.")
+        elif tsa_state == "revoked_before_signing":
+            fail("TSA_REVOKED_BEFORE_TIMESTAMP",
+                 "The timestamp authority was already revoked at the stated "
+                 "timestamp time.")
+        if tsa_state == "trusted":
             secret = _secret(tsa_material)
             if not secret:
                 verdicts["time_evidence"] = _degrade(verdicts["time_evidence"], "unknown")
@@ -468,6 +594,10 @@ def verify_files(files: dict, *, trust_policy=None, witnessed_checkpoint=None,
         fail("NEWER_SEQUENCE_EXISTS",
              "A newer committed sequence exists; this archive is history, not "
              "current authority.")
+
+    result["newest_known_seq"] = max(
+        [v for v in (result.get("cutoff_seq"), result.get("witnessed_seq"), current)
+         if isinstance(v, int)] or [0]) or None
 
     # 8 -- scope -------------------------------------------------------------
     scope = index.get("scope") or {}

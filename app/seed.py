@@ -111,9 +111,10 @@ def seed_demo(store: Store) -> dict:
           "escalation_record", "execution_report",
           "closeout_run", "followup_admin", "followup_assign", "followup_report",
           "dispute_open", "dispute_review",
-          # PR-24..PR-28 evidence access and disclosure.
+          # PR-24..PR-28 evidence access and disclosure, and the PR-25
+          # verifier handover (pinned release, fixtures, kit, retirement).
           "export_build", "export_verify", "retention_admin",
-          "disclosure_review", "exit_deliver"]),
+          "disclosure_review", "exit_deliver", "verifier_admin"]),
         (MEERA, "utility_decision_officer",
          ["search", "finding_record", "assessment_run", "instrument_record",
           "checks_run", "exception_record", "review_assign", "review_question",
@@ -126,7 +127,7 @@ def seed_demo(store: Store) -> dict:
           "closeout_exception", "followup_admin", "followup_assign",
           "followup_report", "dispute_open", "dispute_review",
           "export_build", "export_verify", "retention_admin",
-          "disclosure_review", "exit_deliver"]),
+          "disclosure_review", "exit_deliver", "verifier_admin"]),
         (KABIR, "records_officer",
          ["search", "export_metadata", "evidence_verify", "checks_run",
           "decision_verify", "policy_approve", "restricted_disclosure_access",
@@ -135,7 +136,7 @@ def seed_demo(store: Store) -> dict:
           "escalation_record", "execution_report", "closeout_run",
           "followup_admin", "followup_assign", "followup_report", "dispute_open",
           "dispute_review", "export_build", "export_verify", "retention_admin",
-          "disclosure_review", "exit_deliver"]),
+          "disclosure_review", "exit_deliver", "verifier_admin"]),
     ]:
         auth.issue_grant(store, util_admin, organisation_id=UTIL_ORG, person_id=person_id,
                          role=role, actions=actions, starts_at=start, expires_at=end,

@@ -1,8 +1,9 @@
 # ADR 30 — Offline verification and explicit unknowns (PR-25)
 
-**Status:** accepted · implemented (482 tests) · **PR:** PR-25
-(`app/verify.py`, `bp-verify/1.0`) · **See also:** ADR 29 (package),
-ADR 33 (post-exit verification)
+**Status:** accepted · implemented (535 tests) · **PR:** PR-25
+(`app/verify.py`, `bp-verify/1.0`) · **Amended by:** ADR 34 (handover,
+pinning, retirement and signing-time trust resolution) · **See also:** ADR 29
+(package), ADR 33 (post-exit verification)
 
 ## Context and problem
 
@@ -71,3 +72,27 @@ nothing at all.
 - Verdicts start `verified` and can only be degraded by evidence. Starting
   from `unknown` turned correct packages into `INDETERMINATE_TRUST` and made
   the outcome meaningless.
+
+## Amendment — published and pinned (ADR 34)
+
+Two limits of the original decision surfaced when PRD §16's handover clause
+was implemented:
+
+1. **"Deliverable" was not modelled.** A verifier that decides correctly is
+   still worthless to a custodian who cannot obtain it, cannot check that the
+   bytes are the ones that were published, or cannot tell whether a failure
+   is documented. Verification is now published as a checksum-pinned release
+   plus a kit whose self-check reproduces the example and every deliberately
+   failed fixture (ADR 34, decisions 1–3).
+2. **"Independently trusted" was resolved against the present.** Resolving
+   the policy at verification time meant a rotation made old packages
+   untrusted and a revocation made compromised keys trusted. Trust is now
+   resolved at the stated signing instant, with explicit unknowns when the
+   archive states no signing time and an integrity failure when the timestamp
+   precedes the signature (ADR 34, decision 5).
+
+The outcome vocabulary and the per-file verdicts are unchanged; the new
+reason codes (`SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME`,
+`SIGNER_KEY_REVOKED_BEFORE_SIGNING`, `SIGNING_TIME_UNKNOWN`,
+`TSA_NOT_VALID_AT_TIMESTAMP_TIME`, `TIMESTAMP_BEFORE_SIGNING`) extend it
+without collapsing any existing distinction.

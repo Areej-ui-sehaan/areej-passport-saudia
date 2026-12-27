@@ -27,6 +27,7 @@ from .http_pr08 import Pr08Handlers
 from .http_pr09 import Pr09Handlers
 from .http_pr10 import Pr10Handlers
 from .http_pr24 import Pr24Handlers
+from .http_pr25 import Pr25Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -39,7 +40,7 @@ def dev_mode_enabled() -> bool:
 
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
-             Pr09Handlers, Pr10Handlers, Pr24Handlers):
+             Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -368,10 +369,28 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.deactivate_exit_account)
         r("POST", "/v1/exit-deliveries/{delivery_id}/verify",
           self.verify_exit_delivery)
+        # PR-25 verifier handover (PRD 16 / A08): pinned releases, fixtures,
+        # the offline kit and retirement attestation.
+        r("POST", "/v1/verifier-releases", self.register_verifier_release)
+        r("GET", "/v1/verifier-releases", self.list_verifier_releases)
+        r("GET", "/v1/verifier-releases/{release_id}", self.get_verifier_release)
+        r("POST", "/v1/verifier-releases/{release_id}/retire",
+          self.retire_verifier_release)
+        r("POST", "/v1/archive-fixtures", self.register_archive_fixture)
+        r("GET", "/v1/archive-fixtures", self.list_archive_fixtures)
+        r("GET", "/v1/verifier-compatibility", self.verifier_compatibility)
+        r("GET", "/v1/projects/{project_id}/verifier-coverage",
+          self.verifier_coverage)
+        r("POST", "/v1/verifier-kits", self.publish_verifier_kit)
+        r("GET", "/v1/verifier-kits", self.list_verifier_kits)
+        r("GET", "/v1/verifier-kits/{kit_id}", self.get_verifier_kit)
+        r("GET", "/v1/verifier-kits/{kit_id}/bundle", self.verifier_kit_bundle)
+        r("POST", "/v1/verifier-kits/{kit_id}/self-check",
+          self.verifier_kit_self_check)
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-28",
+        return 200, {"status": "ok", "release": "pr-28", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

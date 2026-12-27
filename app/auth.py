@@ -61,7 +61,7 @@ ROLE_ACTIONS = {
                   "dispute_review",
                   # PR-24..PR-28 evidence access and disclosure.
                   "export_build", "export_verify", "retention_admin",
-                  "disclosure_review", "exit_deliver"},
+                  "disclosure_review", "exit_deliver", "verifier_admin"},
     "project_admin": {"project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
@@ -117,7 +117,7 @@ ROLE_ACTIONS = {
                                  "followup_report", "dispute_open", "dispute_review",
                                  "export_build", "export_verify",
                                  "retention_admin", "disclosure_review",
-                                 "exit_deliver"},
+                                 "exit_deliver", "verifier_admin"},
     "records_officer": {"export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
@@ -127,7 +127,7 @@ ROLE_ACTIONS = {
                         "followup_admin", "followup_assign", "followup_report",
                         "dispute_open", "dispute_review",
                         "export_build", "export_verify", "retention_admin",
-                        "disclosure_review", "exit_deliver"},
+                        "disclosure_review", "exit_deliver", "verifier_admin"},
     "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
@@ -152,7 +152,7 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      # retention administration and exit delivery carry
                      # personal data and residual obligations.
                      "export_build", "retention_admin", "disclosure_review",
-                     "exit_deliver"}
+                     "exit_deliver", "verifier_admin"}
 
 SESSION_HOURS = 12
 
