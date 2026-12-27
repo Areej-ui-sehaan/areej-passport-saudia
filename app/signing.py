@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hmac
 import json
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from . import auth, cases, holds as holdsvc, policies, projects, submissions
 from .auth import Actor
@@ -457,14 +457,114 @@ def _decision_or_404(store: Store, decision_id) -> dict:
 
 
 def _norm_conditions(conditions) -> list:
-    out = []
-    for c in conditions or []:
-        if not c.get("code") or not c.get("description"):
-            raise missing_basis("conditions[].code/description")
-        out.append({"code": str(c["code"]).strip(),
-                    "description": str(c["description"]).strip(),
+    """Conditions are typed facts (ADR 21): a list of {code, description,
+    met} with stripped non-empty code/description and unique codes.
+    Malformed shapes refuse CONDITIONS_INVALID — never an AttributeError."""
+    if conditions is None:
+        return []
+    if not isinstance(conditions, list):
+        raise ApiError(422, "CONDITIONS_INVALID",
+                       "conditions must be a list of {code, description, met}.")
+    out, seen = [], set()
+    for c in conditions:
+        if not isinstance(c, dict):
+            raise ApiError(422, "CONDITIONS_INVALID",
+                           "each condition needs code and description.")
+        code = str(c.get("code") or "").strip()
+        description = str(c.get("description") or "").strip()
+        if not code or not description:
+            raise ApiError(422, "CONDITIONS_INVALID",
+                           "each condition needs code and description.")
+        if code in seen:
+            raise ApiError(422, "CONDITIONS_INVALID",
+                           "condition codes must be unique.",
+                           condition_code=code)
+        seen.add(code)
+        out.append({"code": code, "description": description,
                     "met": bool(c.get("met", False))})
     return out
+
+
+def _resolve_issuer_person(store, person_id, org_id):
+    """Issuer person must be a real, active member of the issuer
+    organisation (ADR 21; PR-05/PR-14 person-resolution pattern)."""
+    person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
+    if not person or person["status"] != "active":
+        raise validation("issuer_person_id does not resolve to an active "
+                         "person.", code="ISSUER_PERSON_UNRESOLVED",
+                         issuer_person_id=person_id)
+    member = store.q1("SELECT id FROM memberships WHERE person_id=? "
+                      "AND organisation_id=? AND status='active'",
+                      (person_id, org_id))
+    if member is None:
+        raise validation("issuer_person_id is not an active member of "
+                         "issuer_org_id.", code="ISSUER_PERSON_ORG_MISMATCH",
+                         issuer_person_id=person_id, issuer_org_id=org_id)
+    return person_id
+
+
+def _bound_instant(value, *, is_end):
+    """Normalised effective bound -> instant (ADR 21).  Date bounds are
+    whole days: `from` at 00:00, `to` exclusive at next midnight."""
+    if value is None:
+        return None
+    if "T" in value:
+        return parse_instant(value, "effective bound")
+    d = date.fromisoformat(value)
+    if is_end:
+        d = d + timedelta(days=1)
+    return datetime.combine(d, time.min, tzinfo=timezone.utc)
+
+
+def _window_state(effective_from, effective_to):
+    """active | expired | future at this moment (ADR 21)."""
+    now = now_dt()
+    to_i = _bound_instant(effective_to, is_end=True)
+    if to_i is not None and now >= to_i:
+        return "expired"
+    from_i = _bound_instant(effective_from, is_end=False)
+    if from_i is not None and now < from_i:
+        return "future"
+    return "active"
+
+
+def _auth_reliance(window_state, unmet, *, verified):
+    """External-authorisation reliance precedence (ADR 21): an expired
+    window blocks first, then unmet conditions; a future window withholds
+    reliance until a post-opening verification — never a timer upgrade."""
+    if window_state == "expired":
+        return "blocked_expired"
+    if unmet:
+        return "blocked_conditions"
+    if not verified or window_state == "future":
+        return "pending_verification"
+    return "verified_external_authorisation"
+
+
+def _reattest_conditions(recorded, supplied):
+    """Verifier re-attestation must cover exactly the recorded codes
+    (ADR 21); descriptions stay as recorded, only `met` is attested."""
+    if not isinstance(supplied, list):
+        raise ApiError(422, "CONDITIONS_MISMATCH",
+                       "conditions must be a list of {code, met}.")
+    by_code = {}
+    for entry in supplied:
+        if not isinstance(entry, dict):
+            raise ApiError(422, "CONDITIONS_MISMATCH",
+                           "conditions must be a list of {code, met}.")
+        code = str(entry.get("code") or "").strip()
+        if not code or code in by_code:
+            raise ApiError(422, "CONDITIONS_MISMATCH",
+                           "condition codes must be non-empty and unique.")
+        by_code[code] = bool(entry.get("met", False))
+    recorded_codes = {c["code"] for c in recorded}
+    if set(by_code) != recorded_codes:
+        raise ApiError(422, "CONDITIONS_MISMATCH",
+                       "Re-attestation must cover exactly the recorded "
+                       "condition codes.",
+                       recorded_codes=sorted(recorded_codes),
+                       supplied_codes=sorted(by_code))
+    return [{**c, "met": by_code[c["code"]]} for c in recorded]
 
 
 def record_decision(store: Store, actor: Actor, *, revision_id, intent,
@@ -485,7 +585,8 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
         raise missing_basis("issuer_org_id")
     is_auth = intent == "EXTERNAL_AUTHORISATION"
     if is_auth:
-        if not external_ref or not str(external_ref).strip():
+        external_ref = str(external_ref or "").strip()
+        if not external_ref:
             raise missing_basis("external_ref")
         if str(issuer_org_id) == actor.acting_org_id or \
                 (issuer_person_id and issuer_person_id == actor.person_id):
@@ -499,10 +600,55 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
                          entity_id=external_ref or "external_authorisation",
                          extra_payload={"intent": intent,
                                         "external_ref": external_ref or ""})
+    # Issuer + packet linkage resolution (ADR 21): named parties must
+    # resolve; a supplied submission must belong to this revision, and
+    # an omitted one auto-links the revision's sealed packet if any.
+    issuer_org = str(issuer_org_id).strip()
+    if store.q1("SELECT id FROM organisations WHERE id=?",
+                (issuer_org,)) is None:
+        raise validation("issuer_org_id does not resolve to an organisation.",
+                         code="ISSUER_ORG_UNKNOWN", issuer_org_id=issuer_org)
+    if issuer_person_id:
+        _resolve_issuer_person(store, issuer_person_id, issuer_org)
+    if submission_id:
+        sub_row = store.q1("SELECT revision_id FROM submissions WHERE id=?",
+                           (submission_id,))
+        if sub_row is None:
+            raise concealed_not_found()
+        if sub_row["revision_id"] != revision_id:
+            raise validation("submission_id belongs to a different revision.",
+                             code="SUBMISSION_REVISION_MISMATCH",
+                             submission_id=submission_id,
+                             revision_id=revision_id)
+    else:
+        sealed = submissions.get_submission_for_revision(store, revision_id)
+        if sealed is not None:
+            submission_id = sealed["id"]
+    eff_from = _norm_bound(effective_from, "effective_from")
+    eff_to = _norm_bound(effective_to, "effective_to", is_end=True)
+    if eff_from is not None and eff_to is not None and \
+            _bound_instant(eff_from, is_end=False) >= _bound_instant(
+                eff_to, is_end=True):
+        raise validation("effective_from must be before effective_to.",
+                         code="EFFECTIVE_WINDOW_INVALID",
+                         effective_from=eff_from, effective_to=eff_to)
     conds = _norm_conditions(conditions)
+    if is_auth:
+        # Lost-response retry of the same external recording for this
+        # revision returns the existing decision (ADR 21).
+        existing = store.q1(
+            "SELECT id FROM decisions WHERE revision_id=? AND "
+            "intent='EXTERNAL_AUTHORISATION' AND external_ref=? "
+            "ORDER BY created_at, rowid LIMIT 1",
+            (revision_id, external_ref))
+        if existing is not None:
+            out = get_decision(store, actor, existing["id"])
+            out["duplicate"] = True
+            return out
     unmet = [c for c in conds if not c["met"]]
     if is_auth:
-        reliance = "blocked_conditions" if unmet else "pending_verification"
+        reliance = _auth_reliance(_window_state(eff_from, eff_to), unmet,
+                                  verified=False)
     elif intent == "RECEIPT":
         reliance = "recorded_receipt_only"
     else:
@@ -520,8 +666,7 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
              str(issuer_org_id).strip(), issuer_person_id or None, issuer_ref or "",
              actor.person_id, actor.acting_org_id, external_ref or "",
              point_ref or "", quantity_basis or "",
-             _norm_bound(effective_from, "effective_from"),
-             _norm_bound(effective_to, "effective_to", is_end=True),
+             eff_from, eff_to,
              json.dumps(conds, sort_keys=True), "pending", reliance,
              note or "", now_iso()))
         store.append_event(conn, organisation_id=actor.acting_org_id,
@@ -534,7 +679,8 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
     return get_decision(store, actor, dec_id)
 
 
-def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
+def verify_decision(store: Store, actor: Actor, decision_id, *,
+                    conditions=None) -> dict:
     dec = _decision_or_404(store, decision_id)
     rev = store.q1("SELECT * FROM batch_revisions WHERE id=?", (dec["revision_id"],))
     batch = cases.require_batch_access(store, actor, rev["batch_id"])
@@ -544,14 +690,29 @@ def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
                        "The recorder cannot verify their own recorded decision; "
                        "an independent authorised officer must verify it.",
                        next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    if dec["issuer_person_id"] and \
+            actor.person_id == dec["issuer_person_id"]:
+        raise ApiError(403, "VERIFIER_IS_ISSUER",
+                       "The issuer of an external authorisation cannot "
+                       "verify it; verification must be independent.",
+                       next_actions=["ASK_INDEPENDENT_VERIFIER"])
     if dec["is_authorisation"]:
         _block_for_holds(store, actor, batch, dec["revision_id"],
                          action="DECISION_VERIFICATION_BLOCKED_BY_HOLD",
                          entity_type="decision", entity_id=decision_id,
                          extra_payload={"intent": dec["intent"]})
-    unmet = [c for c in dec["conditions"] if not c.get("met")]
+    # Verifier condition re-attestation (ADR 21): the independent
+    # verifier — never the recorder — attests fulfilment.
+    conds = dec["conditions"]
+    attested = []
+    if conditions is not None:
+        conds = _reattest_conditions(dec["conditions"], conditions)
+        attested = [c["code"] for c in conds if c["met"]]
+    unmet = [c for c in conds if not c.get("met")]
     if dec["is_authorisation"]:
-        reliance = "blocked_conditions" if unmet else "verified_external_authorisation"
+        reliance = _auth_reliance(
+            _window_state(dec["effective_from"], dec["effective_to"]),
+            unmet, verified=True)
     else:
         reliance = dec["reliance_status"]
     # ADR 15 two-step protocol: a flagged decision's first verify surfaces
@@ -572,10 +733,10 @@ def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
         conn.execute(
             "UPDATE decisions SET verification_status='verified', "
             "verified_by_person=?, verified_at=?, reliance_status=?, "
-            "flagged_for_review=?, "
+            "flagged_for_review=?, conditions_json=?, "
             "flagged_evidence_json=COALESCE(?, flagged_evidence_json) WHERE id=?",
-            (actor.person_id, now_iso(), reliance, flag_state, flag_json,
-             decision_id))
+            (actor.person_id, now_iso(), reliance, flag_state,
+             json.dumps(conds, sort_keys=True), flag_json, decision_id))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="DECISION_VERIFIED", entity_type="decision",
@@ -583,7 +744,8 @@ def verify_decision(store: Store, actor: Actor, decision_id) -> dict:
                            payload={"intent": dec["intent"],
                                     "reliance_status": reliance,
                                     "flagged_for_review": flag_state > 0,
-                                    "flag_state": flag_state})
+                                    "flag_state": flag_state,
+                                    "conditions_attested": attested})
     return get_decision(store, actor, decision_id)
 
 
@@ -599,6 +761,8 @@ def list_decisions(store: Store, actor: Actor, revision_id) -> list:
     if not rev:
         raise concealed_not_found()
     cases.require_batch_access(store, actor, rev["batch_id"])
+    # Insertion order (rowid; ADR 21, cf. ADR 19/20).
     return [_decision_or_404(store, r["id"]) for r in store.q(
-        "SELECT id FROM decisions WHERE revision_id=? ORDER BY created_at, id",
+        "SELECT id FROM decisions WHERE revision_id=? "
+        "ORDER BY created_at, rowid",
         (revision_id,))]

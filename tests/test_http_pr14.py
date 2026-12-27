@@ -37,7 +37,7 @@ class TestPr14Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-15")
+        self.assertEqual(body["release"], "pr-16")
 
     def test_ghost_assignee_refused_over_http(self):
         preparer = self.dev_token(ASHA, EPC_ORG)

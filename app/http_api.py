@@ -321,7 +321,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-15",
+        return 200, {"status": "ok", "release": "pr-16",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -671,7 +671,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # --------------------------------------------------- PR-16 decisions --
     def record_decision(self, actor, params, query, body):
-        return 201, signing.record_decision(
+        out = signing.record_decision(
             self.store, actor, revision_id=body.get("revision_id"),
             submission_id=body.get("submission_id"),
             intent=body.get("intent") or "",
@@ -685,9 +685,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             effective_to=body.get("effective_to"),
             conditions=body.get("conditions") or [],
             note=body.get("note") or "")
+        return (200 if out.get("duplicate") else 201), out
 
     def verify_decision(self, actor, params, query, body):
-        return 200, signing.verify_decision(self.store, actor, params["decision_id"])
+        return 200, signing.verify_decision(self.store, actor, params["decision_id"], conditions=body.get("conditions"))
 
     # --------------------------------------------------- PR-38 native evidence --
     def register_artefact(self, actor, params, query, body):
@@ -994,5 +995,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-15 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-16 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()
