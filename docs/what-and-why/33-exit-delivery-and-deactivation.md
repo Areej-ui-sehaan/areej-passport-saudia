@@ -2,7 +2,8 @@
 
 **Status:** accepted · implemented (535 tests) · **PR:** PR-28
 (`app/exit_delivery.py`) · **See also:** ADR 30 (verifier), ADR 31
-(retention), ADR 32 (disclosure)
+(retention), ADR 32 (disclosure), ADR 34 (verifier handover and pinning), ADR
+38 (exit plan, verifier support window and custodian independence)
 
 ## Context and problem
 

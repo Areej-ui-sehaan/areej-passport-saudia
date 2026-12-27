@@ -266,13 +266,32 @@ class Pr24Handlers:
                                                batch_id=params["batch_id"])
 
     # ---------------------------------------------------------------- exit --
+    def define_exit_plan(self, actor, params, query, body):
+        return 201, exit_delivery.define_exit_plan(
+            self.store, actor, project_id=params["project_id"],
+            successor_org_id=body.get("successor_org_id") or None,
+            transfer_responsibility=body.get("transfer_responsibility") or "",
+            cost_responsibility=body.get("cost_responsibility") or "",
+            funding_ref=body.get("funding_ref") or "",
+            retrieval_ref=body.get("retrieval_ref") or "")
+
+    def get_exit_plan(self, actor, params, query, body):
+        return 200, exit_delivery.get_exit_plan(
+            self.store, actor, params["project_id"])
+
+    def project_retention_horizon(self, actor, params, query, body):
+        return 200, exit_delivery.retention_horizon(
+            self.store, actor, params["project_id"])
+
     def create_exit_delivery(self, actor, params, query, body):
         return 201, exit_delivery.create_exit_delivery(
             self.store, actor, project_id=params["project_id"],
             destinations=body.get("destinations"),
             verifier_ref=body.get("verifier_ref") or "",
             successor_org_id=body.get("successor_org_id") or None,
-            as_of_seq=body.get("as_of_seq"))
+            as_of_seq=body.get("as_of_seq"),
+            verifier_support_until=body.get("verifier_support_until"),
+            verifier_release_id=body.get("verifier_release_id") or None)
 
     def list_exit_deliveries(self, actor, params, query, body):
         return 200, {"items": exit_delivery.list_exit_deliveries(

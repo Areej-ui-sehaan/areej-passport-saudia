@@ -235,11 +235,71 @@ class TestRetentionOverHttp(Pr24HttpFixture):
 
 
 class TestExitOverHttp(Pr24HttpFixture):
+    def define_plan(self):
+        return self.call(
+            "POST", f"/v1/projects/{self.pid}/exit-plan",
+            {"successor_org_id": UTIL_ORG,
+             "transfer_responsibility": "Custodian keeps the verified copy "
+                                        "(fictional)",
+             "cost_responsibility": "Pilot contract bears exit cost (fictional)",
+             "funding_ref": "Contract schedule 9 funding (fictional)"},
+            token=self.records_tok)
+
+    def test_exit_plan_is_defined_before_the_first_live_case(self):
+        status, body = self.call("GET", f"/v1/projects/{self.pid}/exit-plan",
+                                 token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "EXIT_PLAN_REQUIRED")
+        self.assertEqual(body["next_actions"], ["DEFINE_EXIT_PLAN"])
+        status, body = self.call(
+            "POST", f"/v1/projects/{self.pid}/exit-plan",
+            {"transfer_responsibility": "Someone hands over something"},
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "MISSING_BASIS")
+        status, plan = self.define_plan()
+        self.assertEqual(status, 201, plan)
+        self.assertEqual(plan["status"], "active")
+        self.assertEqual(plan["successor_org_id"], UTIL_ORG)
+        status, fetched = self.call("GET", f"/v1/projects/{self.pid}/exit-plan",
+                                    token=self.records_tok)
+        self.assertEqual(status, 200, fetched)
+        self.assertEqual(fetched["id"], plan["id"])
+        # A revised plan supersedes the first without deleting it.
+        status, second = self.call(
+            "POST", f"/v1/projects/{self.pid}/exit-plan",
+            {"successor_org_id": UTIL_ORG,
+             "transfer_responsibility": "Revised hand-over (fictional)",
+             "cost_responsibility": "Pilot contract bears exit cost (fictional)",
+             "funding_ref": "Contract schedule 9 funding (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 201, second)
+        self.assertEqual(second["supersedes_id"], plan["id"])
+        status, fetched = self.call("GET", f"/v1/projects/{self.pid}/exit-plan",
+                                    token=self.records_tok)
+        self.assertEqual(fetched["id"], second["id"])
+        status, horizon = self.call(
+            "GET", f"/v1/projects/{self.pid}/retention-horizon",
+            token=self.records_tok)
+        self.assertEqual(status, 200, horizon)
+        self.assertIn(horizon["basis"],
+                      {"LONGEST_DATED_OBLIGATION", "NO_DATED_OBLIGATION"})
+
     def test_delivery_acceptance_closure_and_custodian_verification(self):
-        status, delivery = self.call(
+        status, plan = self.define_plan()
+        self.assertEqual(status, 201, plan)
+        status, body = self.call(
             "POST", f"/v1/projects/{self.pid}/exit-deliveries",
             {"destinations": [CUSTODIAN, CONTRACTOR],
              "verifier_ref": "bp-verify/1.0 (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "MISSING_BASIS")
+        status, delivery = self.call(
+            "POST", f"/v1/projects/{self.pid}/exit-deliveries",
+            {"destinations": [CUSTODIAN, CONTRACTOR],
+             "verifier_ref": "bp-verify/1.0 (fictional)",
+             "verifier_support_until": "2035-12-31"},
             token=self.records_tok)
         self.assertEqual(status, 201, delivery)
         self.assertEqual(len(delivery["destinations"]), 2)
@@ -275,12 +335,24 @@ class TestExitOverHttp(Pr24HttpFixture):
             token=self.records_tok)
         self.assertEqual(status, 200, closed)
         self.assertEqual(closed["status"], "account_closed")
+        self.assertEqual(closed["custodian_org_id"], UTIL_ORG)
+        self.assertEqual(closed["verifier_support_until"], "2035-12-31T00:00:00Z")
+        # Closure ends the billed organisation's sessions; it cannot re-verify
+        # anything itself.
+        status, body = self.call(
+            "POST", f"/v1/exit-deliveries/{delivery['id']}/verify", {},
+            token=self.admin_tok)
+        self.assertEqual(status, 401, body)
         status, verified = self.call(
             "POST", f"/v1/exit-deliveries/{delivery['id']}/verify", {},
             token=self.records_tok)
         self.assertEqual(status, 200, verified)
         self.assertTrue(verified["account_closed"])
         self.assertEqual(verified["outcome"], "INDETERMINATE_TRUST")
+        self.assertEqual(verified["custodian_org_id"], UTIL_ORG)
+        self.assertTrue(verified["independence"]["designated_custodian"])
+        self.assertEqual(verified["independence"]["post_closure_funding_ref"],
+                         "Contract schedule 9 funding (fictional)")
         status, body = self.call(
             "GET", f"/v1/exit-deliveries/{delivery['id']}", token=self.records_tok)
         self.assertEqual(status, 200, body)

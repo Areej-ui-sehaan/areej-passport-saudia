@@ -282,6 +282,28 @@ CREATE TABLE IF NOT EXISTS exit_deliveries (
     created_at TEXT NOT NULL
 );
 
+-- PR-28 amendment (ADR 38): the exit plan that must exist before the first
+-- live case, recorded transfer/cost/successor responsibility, the retention
+-- horizon the delivered verifier has to outlive, and the holds in force when
+-- the billed account closes.
+CREATE TABLE IF NOT EXISTS exit_plans (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    successor_org_id TEXT REFERENCES organisations(id),
+    transfer_responsibility TEXT NOT NULL DEFAULT '',
+    cost_responsibility TEXT NOT NULL DEFAULT '',
+    funding_ref TEXT NOT NULL DEFAULT '',
+    retrieval_ref TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active','superseded')),
+    supersedes_id TEXT REFERENCES exit_plans(id),
+    approved_by_person TEXT NOT NULL,
+    approved_by_org TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exit_plans_project
+    ON exit_plans(project_id, status);
+
 CREATE TABLE IF NOT EXISTS exit_delivery_destinations (
     id TEXT PRIMARY KEY,
     delivery_id TEXT NOT NULL REFERENCES exit_deliveries(id),
@@ -428,6 +450,16 @@ PR24_COLUMNS = {
         "override_basis": "TEXT NOT NULL DEFAULT ''",
         "mark_treatment": "TEXT NOT NULL DEFAULT ''",
         "decision_basis_json": "TEXT NOT NULL DEFAULT '[]'",
+    },
+    # PR-28 amendment (ADR 38): the plan a delivery is made under, the
+    # horizon the verifier must outlive, and the holds in force at closure.
+    "exit_deliveries": {
+        "plan_id": "TEXT",
+        "retention_horizon_at": "TEXT",
+        "verifier_support_until": "TEXT",
+        "custodian_org_id": "TEXT",
+        "holds_at_closure_json": "TEXT NOT NULL DEFAULT '[]'",
+        "verifier_release_id": "TEXT",
     },
     "retention_dispositions": {
         "state": "TEXT NOT NULL DEFAULT ''",

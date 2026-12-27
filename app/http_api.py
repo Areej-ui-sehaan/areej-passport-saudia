@@ -395,6 +395,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/retention-conflicts/{conflict_id}/resolve",
           self.resolve_retention_conflict)
         r("POST", "/v1/batches/{batch_id}/restore", self.restore_batch)
+        r("POST", "/v1/projects/{project_id}/exit-plan", self.define_exit_plan)
+        r("GET", "/v1/projects/{project_id}/exit-plan", self.get_exit_plan)
+        r("GET", "/v1/projects/{project_id}/retention-horizon",
+          self.project_retention_horizon)
         r("POST", "/v1/projects/{project_id}/exit-deliveries",
           self.create_exit_delivery)
         r("GET", "/v1/projects/{project_id}/exit-deliveries",
