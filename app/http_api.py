@@ -324,6 +324,14 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # PR-24..PR-28 evidence access and disclosure (PRD 10 / 16 / 23).
         r("POST", "/v1/projects/{project_id}/exports", self.build_export)
         r("GET", "/v1/projects/{project_id}/exports", self.list_exports)
+        # PRD 17 export contract: 202 job, entitlement rechecked at assembly
+        # and again at download.
+        r("POST", "/v1/projects/{project_id}/export-jobs",
+          self.request_export_job)
+        r("GET", "/v1/projects/{project_id}/export-jobs", self.list_export_jobs)
+        r("GET", "/v1/export-jobs/{job_id}", self.get_export_job)
+        r("POST", "/v1/export-jobs/{job_id}/assemble", self.assemble_export_job)
+        r("GET", "/v1/export-jobs/{job_id}/download", self.download_export_job)
         r("GET", "/v1/exports/{package_id}", self.get_export)
         r("GET", "/v1/exports/{package_id}/bundle", self.export_bundle)
         r("POST", "/v1/exports/{package_id}/verify", self.verify_export)

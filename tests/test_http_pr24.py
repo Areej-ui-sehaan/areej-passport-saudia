@@ -293,3 +293,142 @@ class TestExitOverHttp(Pr24HttpFixture):
         status, body = self.call("GET", "/v1/exit-deliveries/EXD-GHOST",
                                  token=self.records_tok)
         self.assertEqual(status, 404, body)
+
+
+class TestExportJobsOverHttp(Pr24HttpFixture):
+    """PRD §17: the request yields a 202 job; entitlement is rechecked twice."""
+
+    def request_job(self, **body):
+        body.setdefault("purpose", "DISPUTE")
+        status, job = self.call("POST", f"/v1/projects/{self.pid}/export-jobs",
+                                body, token=self.records_tok)
+        self.assertEqual(status, 202, job)
+        return job
+
+    def test_request_returns_a_queued_job_with_a_frozen_cutoff(self):
+        job = self.request_job()
+        self.assertTrue(job["id"].startswith("EXJ-"))
+        self.assertEqual(job["status"], "queued")
+        self.assertEqual(job["purpose"], "DISPUTE")
+        self.assertEqual(job["audience"], [UTIL_ORG])
+        self.assertEqual(job["profile"], "FULL")
+        self.assertEqual(job["download_count"], 0)
+        self.assertIsInstance(job["as_of_seq"], int)
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}",
+                                 token=self.records_tok)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["as_of_seq"], job["as_of_seq"])
+        self.assertIsNone(body["package_id"])
+
+    def test_job_assembly_and_download_round_trip(self):
+        job = self.request_job()
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}/download",
+                                 token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "JOB_NOT_ASSEMBLED")
+        self.assertEqual(body["job_status"], "queued")
+        status, assembled = self.call(
+            "POST", f"/v1/export-jobs/{job['id']}/assemble", {},
+            token=self.records_tok)
+        self.assertEqual(status, 200, assembled)
+        self.assertEqual(assembled["status"], "assembled")
+        self.assertTrue(assembled["package_id"].startswith("PKG-"))
+        status, bundle = self.call("GET",
+                                   f"/v1/export-jobs/{job['id']}/download",
+                                   token=self.records_tok)
+        self.assertEqual(status, 200, bundle)
+        self.assertEqual(bundle["job_id"], job["id"])
+        self.assertEqual(bundle["package_id"], assembled["package_id"])
+        self.assertIn("readable/verify.md", bundle["files"])
+        raw = base64.b64decode(bundle["files"]["case/case.json"])
+        self.assertEqual(json.loads(raw)["project"]["id"], self.pid)
+        status, again = self.call("GET", f"/v1/export-jobs/{job['id']}",
+                                  token=self.records_tok)
+        self.assertEqual(again["status"], "downloaded")
+        self.assertEqual(again["download_count"], 1)
+
+    def test_request_refusals_stay_specific(self):
+        status, body = self.call("POST", f"/v1/projects/{self.pid}/export-jobs",
+                                 {"purpose": ""}, token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "MISSING_BASIS")
+        status, body = self.call("POST", f"/v1/projects/{self.pid}/export-jobs",
+                                 {"purpose": "BECAUSE_I_ASKED"},
+                                 token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "INVALID_EXPORT_PURPOSE")
+        self.assertIn("COURT_ORDER", body["purposes"])
+        status, body = self.call("POST", f"/v1/projects/{self.pid}/export-jobs",
+                                 {"purpose": "DISPUTE", "audience": ["ORG-GHOST"]},
+                                 token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "AUDIENCE_NOT_APPROVED")
+        status, body = self.call("POST", f"/v1/projects/{self.pid}/export-jobs",
+                                 {"purpose": "DISPUTE", "profile": "PUBLIC"},
+                                 token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "JOB_PROFILE_UNSUPPORTED")
+
+    def test_a_downloader_outside_the_audience_is_refused(self):
+        job = self.request_job()
+        self.call("POST", f"/v1/export-jobs/{job['id']}/assemble", {},
+                  token=self.records_tok)
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}/download",
+                                 token=self.admin_tok)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["code"], "AUDIENCE_EXCLUDED")
+        self.assertEqual(body["checked_at"], "download")
+        self.assertEqual(body["audience"], [UTIL_ORG])
+
+    def test_lapsed_entitlement_is_named_and_datable(self):
+        job = self.request_job()
+        self.call("POST", f"/v1/export-jobs/{job['id']}/assemble", {},
+                  token=self.records_tok)
+        from app import auth
+        admin = actor(self.store, MEERA)
+        for grant_id in [r["id"] for r in self.store.q(
+                "SELECT id FROM grants WHERE person_id=? AND revoked_at IS NULL",
+                (KABIR,))]:
+            auth.revoke_grant(self.store, admin, grant_id)
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}/download",
+                                 token=self.records_tok)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["code"], "ENTITLEMENT_LAPSED")
+        self.assertEqual(body["checked_at"], "download")
+        self.assertEqual(body["next_actions"], ["REQUEST_NEW_GRANT"])
+        # The officer who is still entitled can still read the job and download.
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}",
+                                 token=self.officer_tok)
+        self.assertEqual(status, 200, body)
+        status, body = self.call("GET", f"/v1/export-jobs/{job['id']}/download",
+                                 token=self.officer_tok)
+        self.assertEqual(status, 200, body)
+
+    def test_jobs_are_listed_per_project_and_ghosts_are_concealed(self):
+        first = self.request_job(purpose="AUDIT")
+        second = self.request_job(purpose="EXIT")
+        status, body = self.call("GET", f"/v1/projects/{self.pid}/export-jobs",
+                                 token=self.records_tok)
+        self.assertEqual(status, 200, body)
+        self.assertEqual([j["id"] for j in body["items"]],
+                         [first["id"], second["id"]])
+        status, body = self.call("GET", "/v1/export-jobs/EXJ-GHOST",
+                                 token=self.records_tok)
+        self.assertEqual(status, 404, body)
+        self.assertEqual(body["code"], "NOT_FOUND")
+        status, body = self.call("GET", "/v1/projects/PRJ-GHOST/export-jobs",
+                                 token=self.records_tok)
+        self.assertEqual(status, 404, body)
+
+    def test_the_pilot_export_route_still_returns_a_job_id(self):
+        package = self.build_export()
+        self.assertTrue(package["job_id"].startswith("EXJ-"))
+        status, job = self.call("GET", f"/v1/export-jobs/{package['job_id']}",
+                                token=self.records_tok)
+        self.assertEqual(status, 200, job)
+        self.assertEqual(job["status"], "assembled")
+        self.assertEqual(job["package_id"], package["package_id"])
+        status, exports = self.call("GET", f"/v1/projects/{self.pid}/exports",
+                                    token=self.records_tok)
+        self.assertEqual([p["id"] for p in exports["items"]],
+                         [package["package_id"]])

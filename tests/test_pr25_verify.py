@@ -309,3 +309,47 @@ class TestSigningTimeTrust(VerifyFixture):
         self.assertEqual(result["newest_known_seq"], self.package["as_of_seq"] + 3)
         result = self.result(witnessed_checkpoint=self.checkpoint)
         self.assertEqual(result["newest_known_seq"], self.package["as_of_seq"])
+
+
+class TestWitnessedHorizon(VerifyFixture):
+    """PRD 16: report the newest externally witnessed sequence, and never let
+    a valid prefix stand for the whole history (A08)."""
+
+    def test_witness_at_the_cutoff_covers_the_archive(self):
+        result = self.result(witnessed_checkpoint=self.checkpoint)
+        self.assertEqual(result["newest_witnessed_seq"], self.package["as_of_seq"])
+        self.assertTrue(result["witnessed_horizon"]["covers_cutoff"])
+        self.assertEqual(result["verdicts"]["history_completeness"], "verified")
+        self.assertNotIn("UNWITNESSED_TAIL", {r["code"] for r in result["reasons"]})
+
+    def test_older_witness_reports_an_unwitnessed_tail(self):
+        early = {"seq": self.package["as_of_seq"] - 3, "digest": ""}
+        result = self.result(witnessed_checkpoint=early)
+        self.assertEqual(result["outcome"], "VERIFIED_WITHIN_SCOPE", result)
+        self.assertEqual(result["verdicts"]["history_completeness"],
+                         "prefix_witnessed")
+        self.assertEqual(result["newest_witnessed_seq"], self.package["as_of_seq"] - 3)
+        self.assertFalse(result["witnessed_horizon"]["covers_cutoff"])
+        self.assertIn("UNWITNESSED_TAIL", {r["code"] for r in result["reasons"]})
+
+    def test_older_witness_with_matching_digest_still_reports_the_horizon(self):
+        early = {"seq": self.package["as_of_seq"] - 3}
+        result = self.result(witnessed_checkpoint=early)
+        self.assertEqual(result["verdicts"]["history_completeness"],
+                         "prefix_witnessed")
+        self.assertEqual(result["newest_witnessed_seq"], self.package["as_of_seq"] - 3)
+
+    def test_newer_witness_is_reported_as_behind_it(self):
+        result = self.result(witnessed_checkpoint={
+            "seq": self.package["as_of_seq"] + 2, "digest": "d" * 64})
+        self.assertEqual(result["verdicts"]["history_completeness"],
+                         "behind_witness")
+        self.assertEqual(result["newest_witnessed_seq"], self.package["as_of_seq"] + 2)
+        self.assertFalse(result["witnessed_horizon"]["covers_cutoff"])
+        self.assertEqual(result["outcome"], "HISTORICAL_ONLY")
+
+    def test_no_witness_reports_no_horizon(self):
+        result = self.result()
+        self.assertIsNone(result["newest_witnessed_seq"])
+        self.assertFalse(result["witnessed_horizon"]["covers_cutoff"])
+        self.assertEqual(result["verdicts"]["history_completeness"], "unknown")

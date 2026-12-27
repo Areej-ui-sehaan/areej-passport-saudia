@@ -8,21 +8,53 @@ own tables (PRD 16, PR-25).
 """
 from __future__ import annotations
 
-from . import disclosure, exit_delivery, export_package, retention, verify
+from . import (disclosure, exit_delivery, export_jobs, export_package, retention,
+               verify)
 
 
 class Pr24Handlers:
     # ------------------------------------------------------------- exports --
     def build_export(self, actor, params, query, body):
-        package = export_package.build_package(
+        # The one-call pilot export: requests a job, assembles it and returns
+        # the package with its job id.  The recorded job is what makes the
+        # entitlement rechecks at assembly (and later at download) visible.
+        return 201, export_jobs.synchronous_export(
             self.store, actor, project_id=params["project_id"],
+            purpose=body.get("purpose") or None,
             batch_id=body.get("batch_id") or None,
             as_of_seq=body.get("as_of_seq"),
-            profile=body.get("profile") or "FULL")
-        # Supplied bytes are delivered by the bundle endpoint; JSON responses
-        # carry the signed inventory, never raw object bytes.
-        package.pop("files", None)
-        return 201, package
+            audience=body.get("audience"),
+            profile=body.get("profile") or "FULL",
+            derivative_of_package_id=body.get("derivative_of_package_id"),
+            authority_ref=body.get("authority_ref") or "",
+            redaction_categories=body.get("redaction_categories"),
+            disclosure_review_id=body.get("disclosure_review_id"))
+
+    # --------------------------------------------------------- export jobs --
+    def request_export_job(self, actor, params, query, body):
+        return 202, export_jobs.request_export_job(
+            self.store, actor, project_id=params["project_id"],
+            purpose=body.get("purpose"),
+            as_of_seq=body.get("as_of_seq"),
+            audience=body.get("audience"),
+            batch_id=body.get("batch_id") or None,
+            profile=body.get("profile") or "FULL",
+            note=body.get("note") or "")
+
+    def list_export_jobs(self, actor, params, query, body):
+        return 200, {"items": export_jobs.list_export_jobs(
+            self.store, actor, params["project_id"])}
+
+    def get_export_job(self, actor, params, query, body):
+        return 200, export_jobs.get_export_job(self.store, actor, params["job_id"])
+
+    def assemble_export_job(self, actor, params, query, body):
+        return 200, export_jobs.assemble_export_job(
+            self.store, actor, params["job_id"])
+
+    def download_export_job(self, actor, params, query, body):
+        return 200, export_jobs.download_export_job(
+            self.store, actor, params["job_id"])
 
     def list_exports(self, actor, params, query, body):
         return 200, {"items": export_package.list_packages(

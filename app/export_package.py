@@ -146,6 +146,17 @@ def _cutoff(store: Store, as_of_seq=None) -> tuple[int, str]:
     return int(row["seq"]), row["recorded_at"]
 
 
+def resolve_cutoff(store: Store, as_of_seq=None) -> tuple[int, str]:
+    """Public cutoff resolution: ``(seq, recorded_at)`` for a committed
+    sequence, or ``as_of_seq``/head when omitted.
+
+    Export jobs freeze this at request time so a later assembly builds the
+    package for the cutoff the requester asked for, not for whatever the
+    journal head happens to be when the job runs (PRD 17, PR-25 amendment).
+    """
+    return _cutoff(store, as_of_seq)
+
+
 def _scope_map(store: Store, cutoff_seq: int) -> dict:
     """Every journalled entity's event sequence, including events after the
     cutoff: knowing a row's event exists but is later is what excludes it,
@@ -778,7 +789,9 @@ network access.
 5. Check every supplied file's length and SHA-256 digest before use.
 6. Rebuild the event digests and links in `events/events.json`, report gaps
    separately and compare the archive head with a checkpoint witnessed
-   outside the archive.
+   outside the archive. Report the newest externally witnessed sequence and
+   whether it covers the cutoff: a witnessed prefix does not make the events
+   after it witnessed.
 7. Report separate verdicts for files, signer identity, time evidence,
    history completeness and freshness.
 
