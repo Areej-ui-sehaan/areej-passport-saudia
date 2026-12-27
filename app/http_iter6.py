@@ -4,7 +4,7 @@ stays a thin registration/transport layer; Router inherits these methods.
 """
 from __future__ import annotations
 
-from . import actuals, disputes, followups, holds, status as statussvc
+from . import actuals, disputes, escalation, followups, holds, status as statussvc
 from .errors import validation
 
 
@@ -112,7 +112,7 @@ class Iter6Handlers:
             linked_decision_id=body.get("linked_decision_id"))
 
     def create_escalation(self, actor, params, query, body):
-        return 201, holds.create_escalation_notice(
+        return 201, escalation.create_escalation_notice(
             self.store, actor, params["hold_id"],
             recipient_ref=body.get("recipient_ref") or "",
             recipient_person_id=body.get("recipient_person_id"),
@@ -125,10 +125,10 @@ class Iter6Handlers:
             notice_type=body.get("notice_type") or "direct_contact")
 
     def list_escalations(self, actor, params, query, body):
-        return 200, {"items": holds.list_escalation_notices(self.store, actor, params["hold_id"])}
+        return 200, {"items": escalation.list_escalation_notices(self.store, actor, params["hold_id"])}
 
     def record_escalation_attempt(self, actor, params, query, body):
-        return 201, holds.record_escalation_attempt(
+        return 201, escalation.record_escalation_attempt(
             self.store, actor, params["notice_id"],
             channel=body.get("channel"), outcome=body.get("outcome") or "",
             attempted_at=body.get("attempted_at"),
@@ -140,21 +140,21 @@ class Iter6Handlers:
             backup_org_id=body.get("backup_org_id"))
 
     def acknowledge_escalation(self, actor, params, query, body):
-        return 200, holds.acknowledge_escalation(
+        return 200, escalation.acknowledge_escalation(
             self.store, actor, params["notice_id"],
             method=body.get("method") or "", response_ref=body.get("response_ref") or "",
             acknowledged_by_person=body.get("acknowledged_by_person"),
             acknowledged_by_org=body.get("acknowledged_by_org"))
 
     def assign_backup(self, actor, params, query, body):
-        return 200, holds.assign_backup(
+        return 200, escalation.assign_backup(
             self.store, actor, params["notice_id"],
             backup_ref=body.get("backup_ref") or "",
             backup_person_id=body.get("backup_person_id"),
             backup_org_id=body.get("backup_org_id"))
 
     def reconcile_escalation(self, actor, params, query, body):
-        return 200, holds.reconcile_escalation(
+        return 200, escalation.reconcile_escalation(
             self.store, actor, params["notice_id"],
             formal_notice_ref=body.get("formal_notice_ref") or "")
 

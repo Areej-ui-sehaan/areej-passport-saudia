@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (actuals, auth, authority, cases, custody, disputes, evidence,
-               followups, holds, native_evidence, policies, projects, reviews,
+               escalation, followups, holds, native_evidence, policies, projects, reviews,
                signing, status as statussvc, submissions, transport)
 from .db import Store
 from .http_iter6 import Iter6Handlers
@@ -279,7 +279,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/holds/{hold_id}/escalations", self.create_escalation)
         r("GET", "/v1/holds/{hold_id}/escalations", self.list_escalations)
         r("GET", "/v1/escalation-notices/{notice_id}",
-            lambda a, p, q, b: (200, holds.get_escalation_notice(self.store, a, p["notice_id"])))
+            lambda a, p, q, b: (200, escalation.get_escalation_notice(self.store, a, p["notice_id"])))
         r("POST", "/v1/escalation-notices/{notice_id}/attempts", self.record_escalation_attempt)
         r("POST", "/v1/escalation-notices/{notice_id}/acknowledge", self.acknowledge_escalation)
         r("POST", "/v1/escalation-notices/{notice_id}/assign-backup", self.assign_backup)
@@ -321,7 +321,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-18",
+        return 200, {"status": "ok", "release": "pr-19",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -995,5 +995,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-18 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-19 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

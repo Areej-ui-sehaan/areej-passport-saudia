@@ -2,7 +2,7 @@
 import unittest
 from datetime import timedelta
 
-from app import (actuals, authority, cases, disputes, followups, holds, projects,
+from app import (actuals, authority, cases, disputes, escalation, followups, holds, projects,
                  signing, status as statussvc, submissions, transport)
 from app.seed import (ASHA, FARAH, ISSUER_ORG, KABIR, MEERA, NIKHIL, ROHAN,
                       UTIL_ORG)
@@ -335,17 +335,17 @@ class TestEscalation(StatusFixture):
     def test_delivery_acknowledgement_backup_and_formal_reconciliation(self):
         hold = self.hold(backup_ref="Duty backup (fictional)",
                          backup_person_id=KABIR, backup_org_id=UTIL_ORG)
-        notices = holds.list_escalation_notices(self.store, self.preparer, hold["id"])
+        notices = escalation.list_escalation_notices(self.store, self.preparer, hold["id"])
         self.assertEqual(len(notices), 1)
         notice = notices[0]
         # E-mail delivery alone never counts as acknowledgement.
-        after_email = holds.record_escalation_attempt(
+        after_email = escalation.record_escalation_attempt(
             self.store, self.officer, notice["id"], channel="email",
             outcome="delivered", response_ref="SMTP-1 (fictional)")
         self.assertEqual(after_email["delivery_status"], "delivered")
         self.assertEqual(after_email["acknowledgement_status"], "pending")
         # Primary phone delivery fails: backup assigned, case stays blocked.
-        failed = holds.record_escalation_attempt(
+        failed = escalation.record_escalation_attempt(
             self.store, self.officer, notice["id"], channel="phone", outcome="failed",
             failure_reason="No answer at primary (fictional)")
         self.assertEqual(failed["status"], "failed")
@@ -353,16 +353,16 @@ class TestEscalation(StatusFixture):
         self.assertEqual(self.status()["status"], "HELD")
         # A support ticket is not acknowledgement.
         with self.assertRaises(ApiError) as ctx:
-            holds.acknowledge_escalation(self.store, self.records, notice["id"],
+            escalation.acknowledge_escalation(self.store, self.records, notice["id"],
                                          method="support_ticket",
                                          response_ref="TICKET-1 (fictional)")
         self.assertEqual(ctx.exception.code, "SUPPORT_TICKET_NOT_ACK")
-        acked = holds.acknowledge_escalation(
+        acked = escalation.acknowledge_escalation(
             self.store, self.records, notice["id"], method="phone",
             response_ref="CALL-LOG-9 (fictional)", acknowledged_by_person=KABIR,
             acknowledged_by_org=UTIL_ORG)
         self.assertEqual(acked["acknowledgement_status"], "acknowledged")
-        reconciled = holds.reconcile_escalation(
+        reconciled = escalation.reconcile_escalation(
             self.store, self.records, notice["id"],
             formal_notice_ref="FORMAL-7 (fictional)")
         self.assertEqual(reconciled["reconciliation_status"], "reconciled")

@@ -1,4 +1,5 @@
-"""PR-18 Protective holds and PR-19 escalation notices.
+"""PR-18 Protective holds.  (PR-19 escalation notices live in
+app/escalation.py since ADR 24.)
 
 A concern recorded by a scoped user imposes a protective hold *immediately*;
 confirmation, issuer, scope correction, acknowledgement, field cessation,
@@ -16,7 +17,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, time, timedelta, timezone
 
-from . import auth, cases, projects
+from . import auth, cases, escalation, projects
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
@@ -59,31 +60,6 @@ def _bound_instant(raw, field, *, is_end=False):
     if is_end:
         d = d + timedelta(days=1)
     return datetime.combine(d, time.min, tzinfo=timezone.utc)
-
-
-def _resolve_party_refs(store: Store, person_id=None, org_id=None, *,
-                        person_field="issuer_person_id",
-                        org_field="issuer_org_id"):
-    """Named parties must resolve (ADR 23, mirroring ADR 21): an existing
-    organisation, an active person, and active membership when both are
-    supplied.  Free-text refs (issuer_ref) remain the unstructured path."""
-    if org_id and store.q1("SELECT id FROM organisations WHERE id=?",
-                           (org_id,)) is None:
-        raise validation(f"{org_field} does not resolve to an organisation.",
-                         code="ORG_UNKNOWN", **{org_field: org_id})
-    if person_id:
-        person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
-        if not person or person["status"] != "active":
-            raise validation(f"{person_field} does not resolve to an "
-                             "active person.", code="PERSON_UNRESOLVED",
-                             **{person_field: person_id})
-        if org_id and store.q1(
-                "SELECT id FROM memberships WHERE person_id=? "
-                "AND organisation_id=? AND status='active'",
-                (person_id, org_id)) is None:
-            raise validation(f"{person_field} is not an active member of "
-                             f"{org_field}.", code="PERSON_ORG_MISMATCH",
-                             **{person_field: person_id, org_field: org_id})
 
 
 def _require_not_terminal(hold: dict):
@@ -224,10 +200,7 @@ def _public_hold(store: Store, row) -> dict:
         "SELECT * FROM hold_field_confirmations WHERE hold_id=? "
         "ORDER BY created_at, rowid",
         (out["id"],))]
-    out["escalation_notices"] = [_public_notice(store, r) for r in store.q(
-        "SELECT * FROM escalation_notices WHERE hold_id=? "
-        "ORDER BY created_at, rowid",
-        (out["id"],))]
+    out["escalation_notices"] = escalation.notices_for_hold(store, out["id"])
     return out
 
 
@@ -275,7 +248,7 @@ def record_hold(store: Store, actor: Actor, *, batch_id=None, project_id=None,
     source = (source or "written").strip().lower()
     if source not in HOLD_SOURCES:
         raise validation("source is not recognised.", allowed=sorted(HOLD_SOURCES))
-    _resolve_party_refs(store, issuer_person_id, issuer_org_id)
+    auth.resolve_party_refs(store, issuer_person_id, issuer_org_id)
     occurred = _bound_instant(occurred_at, "occurred_at")
     eff_from = _bound_instant(effective_from, "effective_from") or occurred
     eff_to = _bound_instant(effective_to, "effective_to", is_end=True)
@@ -344,13 +317,13 @@ def record_hold(store: Store, actor: Actor, *, batch_id=None, project_id=None,
         if programme_flagged and ctx.get("programme"):
             tuples.append(("PROGRAMME", ctx["programme"]))
         _bump_epochs(conn, tuples, now)
-        # Queue the direct-channel follow-up in the same commit (PR-19).
-        if batch_id:
-            _insert_notice(conn, store, actor, hold_id=hold_id, batch_id=batch_id,
-                           project_id=proj_id, recipient_ref=contact,
-                           channel="phone", backup_ref=backup_ref,
-                           backup_person_id=backup_person_id,
-                           backup_org_id=backup_org_id, now=now)
+        # Queue the direct-channel follow-up in the same commit (PR-19) —
+        # for project-scoped holds too (ADR 24).
+        escalation.insert_notice(conn, actor, hold_id=hold_id, batch_id=batch_id,
+                                 project_id=proj_id, recipient_ref=contact,
+                                 channel="phone", backup_ref=backup_ref,
+                                 backup_person_id=backup_person_id,
+                                 backup_org_id=backup_org_id, now=now)
         store.append_event(conn, organisation_id=actor.acting_org_id, project_id=proj_id,
                            actor_person_id=actor.person_id, action="CONCERN_RECORDED",
                            entity_type="hold", entity_id=hold_id,
@@ -417,8 +390,8 @@ def confirm_hold(store: Store, actor: Actor, hold_id, *, issuer_ref="",
     _require_not_terminal(hold)
     _require_hold_access(store, actor, hold)
     auth.check_action(store, actor, "hold_confirm", project_id=hold["project_id"])
-    _resolve_party_refs(store, issuer_person_id, issuer_org_id)
-    _resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
+    auth.resolve_party_refs(store, issuer_person_id, issuer_org_id)
+    auth.resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
                         person_field="acknowledged_by_person",
                         org_field="acknowledged_by_org")
     eff = _bound_instant(effective_from, "effective_from")
@@ -463,7 +436,7 @@ def acknowledge_hold(store: Store, actor: Actor, hold_id, *, acknowledgement_ref
     _require_not_terminal(hold)
     _require_hold_access(store, actor, hold)
     auth.check_action(store, actor, "hold_report", project_id=hold["project_id"])
-    _resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
+    auth.resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
                         person_field="acknowledged_by_person",
                         org_field="acknowledged_by_org")
     if acknowledged_by_person and acknowledged_by_person != actor.person_id:
@@ -647,251 +620,3 @@ def release_hold(store: Store, actor: Actor, hold_id, *, release_kind, reason=""
                            payload={"release_kind": kind, "basis_ref": basis_ref or "",
                                     "linked_decision_id": linked_decision_id or None})
     return get_hold(store, actor, hold_id)
-
-
-# ----------------------------------------------------------------- escalation
-def _insert_notice(conn, store, actor, *, hold_id, batch_id, project_id,
-                   notice_type="direct_contact", recipient_ref="", recipient_person_id=None,
-                   recipient_org_id=None, channel="phone", required=True,
-                   backup_ref="", backup_person_id=None, backup_org_id=None, now=None):
-    now = now or now_iso()
-    notice_id = new_id("ESC")
-    conn.execute(
-        "INSERT INTO escalation_notices(id,hold_id,batch_id,project_id,notice_type,"
-        "recipient_ref,recipient_person_id,recipient_org_id,channel,required_recipient,"
-        "status,dispatch_status,delivery_status,acknowledgement_status,"
-        "reconciliation_status,backup_ref,backup_person_id,backup_org_id,"
-        "created_by_person,created_by_org,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,'queued','queued','pending','pending','pending',"
-        "?,?,?,?,?,?,?)",
-        (notice_id, hold_id, batch_id, project_id, notice_type, recipient_ref or "",
-         recipient_person_id, recipient_org_id, channel or "phone",
-         1 if required else 0, backup_ref or "", backup_person_id, backup_org_id,
-         actor.person_id, actor.acting_org_id, now, now))
-    return notice_id
-
-
-def _notice_or_404(store: Store, notice_id) -> dict:
-    row = store.q1("SELECT * FROM escalation_notices WHERE id=?", (notice_id,))
-    if not row:
-        raise concealed_not_found()
-    return dict(row)
-
-
-def _require_notice_access(store: Store, actor: Actor, notice: dict) -> dict:
-    if notice.get("batch_id"):
-        cases.require_batch_access(store, actor, notice["batch_id"])
-    elif notice.get("project_id"):
-        projects.accessible_project_or_404(store, actor, notice["project_id"])
-    return notice
-
-
-def _public_notice(store: Store, row) -> dict:
-    out = dict(row)
-    out["required_recipient"] = bool(out["required_recipient"])
-    out["attempts"] = [dict(r) for r in store.q(
-        "SELECT * FROM escalation_attempts WHERE notice_id=? ORDER BY attempt_no",
-        (out["id"],))]
-    return out
-
-
-def create_escalation_notice(store: Store, actor: Actor, hold_id, *,
-                             recipient_ref="", recipient_person_id=None,
-                             recipient_org_id=None, channel="phone", required=True,
-                             backup_ref="", backup_person_id=None,
-                             backup_org_id=None, notice_type="direct_contact") -> dict:
-    hold = _hold_or_404(store, hold_id)
-    _require_hold_access(store, actor, hold)
-    auth.check_action(store, actor, "escalation_record", project_id=hold["project_id"])
-    with store.tx() as conn:
-        notice_id = _insert_notice(
-            conn, store, actor, hold_id=hold_id, batch_id=hold.get("batch_id"),
-            project_id=hold["project_id"], notice_type=notice_type,
-            recipient_ref=recipient_ref or hold.get("contact_ref") or "",
-            recipient_person_id=recipient_person_id,
-            recipient_org_id=recipient_org_id, channel=channel, required=required,
-            backup_ref=backup_ref, backup_person_id=backup_person_id,
-            backup_org_id=backup_org_id)
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=hold["project_id"], actor_person_id=actor.person_id,
-                           action="ESCALATION_NOTICE_CREATED", entity_type="escalation_notice",
-                           entity_id=notice_id, payload={"hold_id": hold_id})
-    return get_escalation_notice(store, actor, notice_id)
-
-
-def get_escalation_notice(store: Store, actor: Actor, notice_id) -> dict:
-    notice = _require_notice_access(store, actor, _notice_or_404(store, notice_id))
-    return _public_notice(store, notice)
-
-
-def list_escalation_notices(store: Store, actor: Actor, hold_id) -> list:
-    hold = _require_hold_access(store, actor, _hold_or_404(store, hold_id))
-    return [_public_notice(store, dict(r)) for r in store.q(
-        "SELECT * FROM escalation_notices WHERE hold_id=? "
-        "ORDER BY created_at, rowid",
-        (hold_id,))]
-
-
-def record_escalation_attempt(store: Store, actor: Actor, notice_id, *, channel=None,
-                              outcome, attempted_at=None, response_ref="",
-                              failure_reason="", note="",
-                              backup_ref="", backup_person_id=None, backup_org_id=None) -> dict:
-    """One attempt.  ``delivered`` never implies acknowledged; a failed
-    primary delivery assigns the staffed backup and the hold stays in force."""
-    notice = _notice_or_404(store, notice_id)
-    _require_notice_access(store, actor, notice)
-    auth.check_action(store, actor, "escalation_record", project_id=notice["project_id"])
-    outcome = (outcome or "").strip().lower()
-    allowed = {"dispatched", "delivered", "acknowledged", "failed", "no_answer",
-               "queued"}
-    if outcome not in allowed:
-        raise validation("outcome is not recognised.", allowed=sorted(allowed))
-    if outcome == "failed" and not failure_reason and not response_ref:
-        raise missing_basis("failure_reason or response_ref for a failed delivery")
-    if outcome == "acknowledged" and not response_ref:
-        raise missing_basis("response_ref for an acknowledgement")
-    if outcome == "acknowledged" and (channel or notice["channel"] or "").strip().lower() \
-            not in ACK_METHODS:
-        raise validation("Acknowledgement requires a direct channel; e-mail "
-                         "delivery and support tickets never count.",
-                         code="ACK_CHANNEL_NOT_DIRECT")
-    when = parse_instant(attempted_at, "attempted_at") if attempted_at else \
-        __import__("app.util", fromlist=["now_dt"]).now_dt()
-    chan = (channel or notice["channel"] or "phone").strip().lower()
-    now = now_iso()
-    attempt_id = new_id("ATT")
-    with store.tx() as conn:
-        last = conn.execute("SELECT COALESCE(MAX(attempt_no),0) AS n FROM "
-                            "escalation_attempts WHERE notice_id=?",
-                            (notice_id,)).fetchone()
-        attempt_no = last["n"] + 1
-        conn.execute(
-            "INSERT INTO escalation_attempts(id,notice_id,attempt_no,channel,outcome,"
-            "attempted_at,initiated_by_person,initiated_by_org,response_ref,"
-            "failure_reason,note,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (attempt_id, notice_id, attempt_no, chan, outcome, iso_z(when),
-             actor.person_id, actor.acting_org_id, response_ref or "",
-             failure_reason or "", note or "", now))
-        dispatch = notice["dispatch_status"]
-        delivery = notice["delivery_status"]
-        ack = notice["acknowledgement_status"]
-        status = notice["status"]
-        backup_updates = ""
-        params: list = []
-        if outcome in {"dispatched", "delivered", "acknowledged"}:
-            dispatch = "dispatched"
-        if outcome == "delivered":
-            delivery = "delivered"
-            status = "delivered"
-        if outcome == "acknowledged":
-            delivery = "delivered"
-            ack = "acknowledged"
-            status = "acknowledged"
-            params = [actor.person_id, actor.acting_org_id, now, response_ref]
-            backup_updates = ("acknowledged_by_person=?, acknowledged_by_org=?, "
-                              "acknowledged_at=?, acknowledgement_ref=?, ")
-        if outcome in {"failed", "no_answer"}:
-            dispatch = "failed"
-            delivery = "failed"
-            status = "failed"
-            chosen_ref = backup_ref or notice["backup_ref"] or \
-                "Staffed duty backup (assign via assign-backup)"
-            chosen_person = backup_person_id or notice["backup_person_id"]
-            chosen_org = backup_org_id or notice["backup_org_id"]
-            backup_updates = ("backup_ref=?, backup_person_id=?, backup_org_id=?, "
-                              "backup_assigned_by=?, backup_assigned_at=?, ")
-            params = [chosen_ref, chosen_person, chosen_org, actor.person_id, now]
-        conn.execute(
-            f"UPDATE escalation_notices SET status=?, dispatch_status=?, "
-            f"delivery_status=?, acknowledgement_status=?, {backup_updates}"
-            f"updated_at=? WHERE id=?",
-            (status, dispatch, delivery, ack, *params, now, notice_id))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=notice["project_id"], actor_person_id=actor.person_id,
-                           action="ESCALATION_ATTEMPT_RECORDED",
-                           entity_type="escalation_notice", entity_id=notice_id,
-                           payload={"attempt_id": attempt_id, "attempt_no": attempt_no,
-                                    "channel": chan, "outcome": outcome,
-                                    "backup_assigned": outcome in {"failed", "no_answer"}})
-    return get_escalation_notice(store, actor, notice_id)
-
-
-def acknowledge_escalation(store: Store, actor: Actor, notice_id, *, method,
-                           response_ref, acknowledged_by_person=None,
-                           acknowledged_by_org=None) -> dict:
-    """Acknowledgement requires a direct-channel response.  E-mail delivery
-    and support tickets never count (PR-19)."""
-    notice = _notice_or_404(store, notice_id)
-    _require_notice_access(store, actor, notice)
-    auth.check_action(store, actor, "escalation_record", project_id=notice["project_id"])
-    method = (method or "").strip().lower()
-    if method == "support_ticket":
-        raise validation("A support ticket is insufficient proof of official "
-                         "notice or acknowledgement.", code="SUPPORT_TICKET_NOT_ACK")
-    if method not in ACK_METHODS:
-        raise validation("method must be a direct channel.", allowed=sorted(ACK_METHODS))
-    if not response_ref or not str(response_ref).strip():
-        raise missing_basis("response_ref")
-    now = now_iso()
-    with store.tx() as conn:
-        conn.execute(
-            "UPDATE escalation_notices SET status='acknowledged', "
-            "dispatch_status='dispatched', delivery_status='delivered', "
-            "acknowledgement_status='acknowledged', acknowledged_by_person=?, "
-            "acknowledged_by_org=?, acknowledged_at=?, acknowledgement_ref=?, "
-            "updated_at=? WHERE id=?",
-            (acknowledged_by_person or actor.person_id,
-             acknowledged_by_org or actor.acting_org_id, now,
-             str(response_ref).strip(), now, notice_id))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=notice["project_id"], actor_person_id=actor.person_id,
-                           action="ESCALATION_ACKNOWLEDGED", entity_type="escalation_notice",
-                           entity_id=notice_id,
-                           payload={"method": method,
-                                    "acknowledgement_ref": str(response_ref).strip()})
-    return get_escalation_notice(store, actor, notice_id)
-
-
-def assign_backup(store: Store, actor: Actor, notice_id, *, backup_ref="",
-                  backup_person_id=None, backup_org_id=None) -> dict:
-    notice = _notice_or_404(store, notice_id)
-    _require_notice_access(store, actor, notice)
-    auth.check_action(store, actor, "escalation_record", project_id=notice["project_id"])
-    if not (backup_ref or backup_person_id):
-        raise missing_basis("backup_ref or backup_person_id")
-    now = now_iso()
-    with store.tx() as conn:
-        conn.execute(
-            "UPDATE escalation_notices SET backup_ref=?, backup_person_id=?, "
-            "backup_org_id=?, backup_assigned_by=?, backup_assigned_at=?, "
-            "status=CASE WHEN status='failed' THEN 'backup_assigned' ELSE status END, "
-            "updated_at=? WHERE id=?",
-            (backup_ref or notice["backup_ref"], backup_person_id, backup_org_id,
-             actor.person_id, now, now, notice_id))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=notice["project_id"], actor_person_id=actor.person_id,
-                           action="ESCALATION_BACKUP_ASSIGNED",
-                           entity_type="escalation_notice", entity_id=notice_id,
-                           payload={"backup_ref": backup_ref or ""})
-    return get_escalation_notice(store, actor, notice_id)
-
-
-def reconcile_escalation(store: Store, actor: Actor, notice_id, *, formal_notice_ref) -> dict:
-    notice = _notice_or_404(store, notice_id)
-    _require_notice_access(store, actor, notice)
-    auth.check_action(store, actor, "escalation_record", project_id=notice["project_id"])
-    if not formal_notice_ref or not str(formal_notice_ref).strip():
-        raise missing_basis("formal_notice_ref")
-    now = now_iso()
-    with store.tx() as conn:
-        conn.execute(
-            "UPDATE escalation_notices SET reconciliation_status='reconciled', "
-            "formal_notice_ref=?, status=CASE WHEN acknowledgement_status='acknowledged' "
-            "THEN 'reconciled' ELSE status END, updated_at=? WHERE id=?",
-            (str(formal_notice_ref).strip(), now, notice_id))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=notice["project_id"], actor_person_id=actor.person_id,
-                           action="ESCALATION_RECONCILED_WITH_FORMAL_NOTICE",
-                           entity_type="escalation_notice", entity_id=notice_id,
-                           payload={"formal_notice_ref": str(formal_notice_ref).strip()})
-    return get_escalation_notice(store, actor, notice_id)

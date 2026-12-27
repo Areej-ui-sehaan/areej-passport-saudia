@@ -568,3 +568,28 @@ def accessible_project_or_404(store: Store, actor: Actor, project_id) -> dict:
     if not row or not can_access_project(store, actor, row):
         raise concealed_not_found()
     return dict(row)
+
+
+def resolve_party_refs(store: Store, person_id=None, org_id=None, *,
+                       person_field="issuer_person_id",
+                       org_field="issuer_org_id"):
+    """Named parties must resolve (ADR 21/23/24): an existing
+    organisation, an active person, and active membership when both are
+    supplied.  Free-text refs remain the unstructured path."""
+    if org_id and store.q1("SELECT id FROM organisations WHERE id=?",
+                           (org_id,)) is None:
+        raise validation(f"{org_field} does not resolve to an organisation.",
+                         code="ORG_UNKNOWN", **{org_field: org_id})
+    if person_id:
+        person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
+        if not person or person["status"] != "active":
+            raise validation(f"{person_field} does not resolve to an "
+                             "active person.", code="PERSON_UNRESOLVED",
+                             **{person_field: person_id})
+        if org_id and store.q1(
+                "SELECT id FROM memberships WHERE person_id=? "
+                "AND organisation_id=? AND status='active'",
+                (person_id, org_id)) is None:
+            raise validation(f"{person_field} is not an active member of "
+                             f"{org_field}.", code="PERSON_ORG_MISMATCH",
+                             **{person_field: person_id, org_field: org_id})
