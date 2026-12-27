@@ -151,6 +151,43 @@ CREATE TABLE IF NOT EXISTS disclosure_reviews (
 CREATE INDEX IF NOT EXISTS idx_disclosure_reviews_package
     ON disclosure_reviews(package_id, status);
 
+-- PR-27 amendment (ADR 37): the Right to Information procedure behind a
+-- public-authority release - the exemption each withheld category relies on,
+-- the severability decision, and the third-party notice and representation.
+CREATE TABLE IF NOT EXISTS disclosure_exemptions (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES disclosure_reviews(id),
+    category TEXT NOT NULL,
+    clause TEXT NOT NULL,
+    basis TEXT NOT NULL DEFAULT '',
+    public_interest_override INTEGER NOT NULL DEFAULT 0,
+    override_basis TEXT NOT NULL DEFAULT '',
+    recorded_by_person TEXT NOT NULL,
+    recorded_by_org TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(review_id, category)
+);
+
+CREATE TABLE IF NOT EXISTS disclosure_third_parties (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES disclosure_reviews(id),
+    organisation_id TEXT NOT NULL REFERENCES organisations(id),
+    notice_ref TEXT NOT NULL DEFAULT '',
+    notice_served_at TEXT,
+    representation_due_at TEXT,
+    representation_ref TEXT NOT NULL DEFAULT '',
+    representation_outcome TEXT NOT NULL DEFAULT ''
+        CHECK (representation_outcome IN ('','NO_OBJECTION','OBJECTION','WAIVED')),
+    objection_basis TEXT NOT NULL DEFAULT '',
+    confidentiality_mark INTEGER NOT NULL DEFAULT 0,
+    waived_reason TEXT NOT NULL DEFAULT '',
+    responded_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(review_id, organisation_id)
+);
+CREATE INDEX IF NOT EXISTS idx_disclosure_third_parties_review
+    ON disclosure_third_parties(review_id, responded_at);
+
 -- ---------------------------------------------------------------------------
 -- PR-26 retention: schedule rules by record class and party, preservation
 -- holds owned by one organisation, and the disposition ledger.
@@ -379,6 +416,18 @@ PR24_COLUMNS = {
     "retention_schedules": {
         "instrument": "TEXT NOT NULL DEFAULT ''",
         "trigger_date": "TEXT",
+    },
+    # PR-27 amendment (ADR 37): the statutory route a public-authority
+    # release took, recorded on the review itself.
+    "disclosure_reviews": {
+        "reviewer_capacity": "TEXT NOT NULL DEFAULT ''",
+        "third_party_procedure": "TEXT NOT NULL DEFAULT ''",
+        "severability": "TEXT NOT NULL DEFAULT ''",
+        "severability_refusal": "TEXT NOT NULL DEFAULT ''",
+        "override_clause": "TEXT NOT NULL DEFAULT ''",
+        "override_basis": "TEXT NOT NULL DEFAULT ''",
+        "mark_treatment": "TEXT NOT NULL DEFAULT ''",
+        "decision_basis_json": "TEXT NOT NULL DEFAULT '[]'",
     },
     "retention_dispositions": {
         "state": "TEXT NOT NULL DEFAULT ''",

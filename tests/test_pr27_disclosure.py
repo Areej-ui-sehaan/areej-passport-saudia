@@ -15,6 +15,15 @@ AUTHORITY = "RTI Act 2005 s.10 severability (fictional)"
 CONTACT = "Duty phone P-2 (fictional)"
 EMAIL = "asha.preparer@epc.example"
 CATEGORIES = ["CONTACT_DETAILS", "HIDDEN_METADATA", "ORIGINAL_BYTES"]
+#: The RTI exemption each withheld category relies on (PRD 23, amendment).
+EXEMPTIONS = [
+    {"category": "CONTACT_DETAILS", "clause": "8(1)(j)",
+     "basis": "Personal contact details with no public activity (fictional)"},
+    {"category": "HIDDEN_METADATA", "clause": "8(1)(d)",
+     "basis": "Commercial confidence in device facts (fictional)"},
+    {"category": "ORIGINAL_BYTES", "clause": "8(1)(d)",
+     "basis": "Third-party commercial material (fictional)"},
+]
 
 
 class DisclosureFixture(ExportFixture):
@@ -37,6 +46,9 @@ class DisclosureFixture(ExportFixture):
         kw.setdefault("designated_reviewer_person", KABIR)
         kw.setdefault("designated_reviewer_org", UTIL_ORG)
         kw.setdefault("categories", list(CATEGORIES))
+        if "exemptions" not in kw:
+            kw["exemptions"] = [dict(item) for item in EXEMPTIONS
+                                if item["category"] in kw["categories"]]
         return disclosure.request_disclosure(
             self.store, self.officer, self.original["package_id"], **kw)
 
@@ -112,6 +124,10 @@ class TestDisclosureProcedure(DisclosureFixture):
         self.assertEqual(review["status"], "requested")
         self.assertEqual(review["designated_reviewer_person"], KABIR)
         self.assertEqual(review["categories"], CATEGORIES)
+        self.assertEqual(review["reviewer_capacity"],
+                         "PUBLIC_INFORMATION_OFFICER")
+        self.assertEqual({row["clause"] for row in review["exemptions"]},
+                         {"8(1)(j)", "8(1)(d)"})
 
     def test_reviewer_must_belong_to_the_receiving_organisation(self):
         with self.assertRaises(ApiError) as ctx:
@@ -119,6 +135,8 @@ class TestDisclosureProcedure(DisclosureFixture):
                 self.store, self.officer, self.original["package_id"],
                 purpose="PUBLIC_AUTHORITY", authority_ref=AUTHORITY,
                 categories=["CONTACT_DETAILS"],
+                exemptions=[{"category": "CONTACT_DETAILS", "clause": "8(1)(j)",
+                             "basis": "Personal details (fictional)"}],
                 designated_reviewer_person=FARAH,
                 designated_reviewer_org="ORG-DEV-DEMO")
         self.assertEqual(ctx.exception.code, "PERSON_ORG_MISMATCH")

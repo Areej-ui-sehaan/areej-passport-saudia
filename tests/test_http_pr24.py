@@ -135,8 +135,14 @@ class TestDisclosureOverHttp(Pr24HttpFixture):
              "authority_ref": "RTI Act 2005 s.10 (fictional)",
              "designated_reviewer_person": KABIR,
              "designated_reviewer_org": UTIL_ORG,
-             "categories": ["CONTACT_DETAILS"]}, token=self.officer_tok)
+             "categories": ["CONTACT_DETAILS"],
+             "exemptions": [{"category": "CONTACT_DETAILS", "clause": "8(1)(j)",
+                             "basis": "Personal contact details (fictional)"}]},
+            token=self.officer_tok)
         self.assertEqual(status, 201, review)
+        self.assertEqual(review["reviewer_capacity"],
+                         "PUBLIC_INFORMATION_OFFICER")
+        self.assertEqual(review["exemptions"][0]["clause"], "8(1)(j)")
         status, body = self.call(
             "POST", f"/v1/disclosure-reviews/{review['id']}/derivative", {},
             token=self.officer_tok)
@@ -154,6 +160,7 @@ class TestDisclosureOverHttp(Pr24HttpFixture):
              "second_check_person": ROHAN}, token=self.records_tok)
         self.assertEqual(status, 200, body)
         self.assertEqual(body["status"], "approved")
+        self.assertEqual(body["severability"], "PARTIAL_RELEASE")
         status, derivative = self.call(
             "POST", f"/v1/disclosure-reviews/{review['id']}/derivative", {},
             token=self.officer_tok)
@@ -669,3 +676,158 @@ class TestRetentionLifecycleOverHttp(Pr24HttpFixture):
         self.assertTrue(retrieval["records"]["EVIDENCE_ORIGINALS"]
                         ["withheld_by_ledger"])
         self.assertEqual(retrieval["disposition"]["searchable_classes"], [])
+
+
+class TestDisclosureProcedureOverHttp(Pr24HttpFixture):
+    """PRD 23 (RTI ss.8, 10, 11) over HTTP: the exemption each withheld
+    category relies on, the severability decision, and third-party notice."""
+
+    def request_review(self, **body):
+        package = body.pop("package", None) or self.build_export()
+        body.setdefault("purpose", "PUBLIC_AUTHORITY")
+        body.setdefault("authority_ref", "RTI Act 2005 (fictional)")
+        body.setdefault("designated_reviewer_person", KABIR)
+        body.setdefault("designated_reviewer_org", UTIL_ORG)
+        body.setdefault("categories", ["CONTACT_DETAILS"])
+        body.setdefault("exemptions", [
+            {"category": "CONTACT_DETAILS", "clause": "8(1)(j)",
+             "basis": "Personal contact details (fictional)"}])
+        return self.call(
+            "POST", f"/v1/exports/{package['package_id']}/disclosure-reviews",
+            body, token=self.officer_tok)
+
+    def test_exemptions_are_required_and_recorded(self):
+        status, body = self.call(
+            "POST", f"/v1/exports/{self.build_export()['package_id']}"
+            "/disclosure-reviews",
+            {"purpose": "PUBLIC_AUTHORITY", "authority_ref": "RTI (fictional)",
+             "designated_reviewer_person": KABIR,
+             "designated_reviewer_org": UTIL_ORG,
+             "categories": ["CONTACT_DETAILS"]}, token=self.officer_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "EXEMPTION_REQUIRED")
+        self.assertEqual(body["categories"], ["CONTACT_DETAILS"])
+        self.assertIn("8(1)(j)", body["allowed_clauses"])
+        status, review = self.request_review()
+        self.assertEqual(status, 201, review)
+        self.assertEqual(review["reviewer_capacity"],
+                         "PUBLIC_INFORMATION_OFFICER")
+        status, exemptions = self.call(
+            "GET", f"/v1/disclosure-reviews/{review['id']}/exemptions",
+            token=self.records_tok)
+        self.assertEqual(status, 200, exemptions)
+        self.assertEqual(exemptions["items"][0]["clause"], "8(1)(j)")
+        status, detail = self.call("GET", f"/v1/disclosure-reviews/{review['id']}",
+                                   token=self.records_tok)
+        self.assertEqual(status, 200, detail)
+        self.assertEqual(detail["third_party_procedure"], "NONE_RECORDED")
+
+    def test_severability_is_recorded_with_the_decision(self):
+        status, review = self.request_review()
+        self.assertEqual(status, 201, review)
+        status, body = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN, "severability": "WITHHELD_IN_FULL"},
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "SEVERABILITY_REASON_REQUIRED")
+        status, body = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN, "severability": "WOBBLY"},
+            token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "VALIDATION_FAILED")
+        status, approved = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN, "severability": "WITHHELD_IN_FULL",
+             "severability_refusal": "One exempt file, no severable part "
+                                     "(fictional)"}, token=self.records_tok)
+        self.assertEqual(status, 200, approved)
+        self.assertEqual(approved["severability"], "WITHHELD_IN_FULL")
+        self.assertEqual(approved["decision_basis"]["severability_clause"], "10")
+        self.assertIn("RTI", approved["authority_ref"])
+
+    def test_third_party_notice_and_representation(self):
+        status, review = self.request_review(third_parties=[EPC_ORG])
+        self.assertEqual(status, 201, review)
+        self.assertEqual(review["third_party_procedure"], "NOTICE_SERVED")
+        self.assertEqual(review["third_parties"][0]["organisation_id"], EPC_ORG)
+        status, body = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN}, token=self.records_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "THIRD_PARTY_WINDOW_OPEN")
+        self.assertEqual(body["organisation_id"], EPC_ORG)
+        status, body = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/representations",
+            {"organisation_id": EPC_ORG, "outcome": "NO_OBJECTION",
+             "representation_ref": "Contractor reply (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 403, body)
+        self.assertEqual(body["code"], "NOT_THE_THIRD_PARTY")
+        status, representation = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/representations",
+            {"organisation_id": EPC_ORG, "outcome": "NO_OBJECTION",
+             "representation_ref": "Contractor reply (fictional)"},
+            token=self.admin_tok)
+        self.assertEqual(status, 200, representation)
+        self.assertEqual(representation["representation_outcome"], "NO_OBJECTION")
+        status, listed = self.call(
+            "GET", f"/v1/disclosure-reviews/{review['id']}/third-parties",
+            token=self.records_tok)
+        self.assertEqual(status, 200, listed)
+        self.assertTrue(listed["items"][0]["responded_at"])
+        status, approved = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN}, token=self.records_tok)
+        self.assertEqual(status, 200, approved)
+        self.assertEqual(approved["decision_basis"]["third_party_outcomes"],
+                         [{"organisation_id": EPC_ORG,
+                           "outcome": "NO_OBJECTION",
+                           "confidentiality_mark": False}])
+
+    def test_objection_and_mark_are_answered_on_the_statute(self):
+        status, review = self.request_review(third_parties=[EPC_ORG])
+        self.assertEqual(status, 201, review)
+        status, body = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/representations",
+            {"organisation_id": EPC_ORG, "outcome": "OBJECTION",
+             "representation_ref": "Contractor objection (fictional)",
+             "basis": "Commercial confidence under s.8(1)(d) (fictional)",
+             "confidentiality_mark": True}, token=self.admin_tok)
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body["confidentiality_mark"])
+        status, refused = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN}, token=self.records_tok)
+        self.assertEqual(status, 422, refused)
+        self.assertEqual(refused["code"], "OBJECTION_OVERRIDE_REQUIRED")
+        status, refused = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN, "override_clause": "8(2)",
+             "override_basis": "Larger public interest (fictional)"},
+            token=self.records_tok)
+        self.assertEqual(status, 422, refused)
+        self.assertEqual(refused["code"], "MARK_IS_NOT_A_DECISION")
+        status, approved = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/decision",
+            {"decision": "APPROVED", "decision_ref": "Review note (fictional)",
+             "second_check_person": ROHAN, "override_clause": "8(2)",
+             "override_basis": "Larger public interest (fictional)",
+             "mark_treatment": "MARK_RECORDED_NOT_DETERMINATIVE"},
+            token=self.records_tok)
+        self.assertEqual(status, 200, approved)
+        self.assertEqual(approved["mark_treatment"],
+                         "MARK_RECORDED_NOT_DETERMINATIVE")
+        status, derivative = self.call(
+            "POST", f"/v1/disclosure-reviews/{review['id']}/derivative", {},
+            token=self.officer_tok)
+        self.assertEqual(status, 201, derivative)
+        self.assertFalse(derivative["claims_original_completeness"])
