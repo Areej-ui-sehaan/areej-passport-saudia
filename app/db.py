@@ -749,6 +749,7 @@ from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
 from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
 from .schema_pr33 import PR33_COLUMNS
 from .schema_pr34 import PR34_COLUMNS
+from .schema_pr35 import PR35_COLUMNS
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
@@ -808,6 +809,8 @@ class Store:
         for table, columns in PR33_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR34_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR35_COLUMNS.items():
             self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):

@@ -29,6 +29,7 @@ from . import auth, operations, status
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, concealed_not_found, missing_basis, validation
+from .quantities import quantity_view, render_ist, reporting_window
 from .util import new_id, now_iso
 
 LOCALES = {"en-IN": "English (India)", "mr-IN": "मराठी (Marathi)"}
@@ -187,6 +188,14 @@ def receipt(store: Store, actor: Actor, batch_id, *, locale=DEFAULT_LOCALE,
     else:
         withheld = catalogue["permission_withheld"]
     quantity = batch["opening_litres"] or ""
+    # PR-35/A16: the phone shows the volume as written and as grouped
+    # (1,20,000 L = 120 kL), and says which local reporting day it is showing.
+    batch_facts = dict(batch)
+    quantity_presentation = quantity_view(
+        batch["opening_litres"], raw=batch_facts.get("opening_raw"),
+        unit=(batch_facts.get("opening_unit") or "L"))
+    rendered_at = now_iso()
+    window = reporting_window(rendered_at)
     return {
         "locale": locale,
         "locale_label": LOCALES[locale],
@@ -197,13 +206,18 @@ def receipt(store: Store, actor: Actor, batch_id, *, locale=DEFAULT_LOCALE,
         "revision_id": view.get("revision_id"),
         "revision_no": view.get("revision_no"),
         "quantity_litres": quantity,
+        "quantity": quantity_presentation,
+        "reporting_day": window["day"],
+        "reporting_window": window["label"],
+        "time_zone": window["time_zone"],
         "status": leading,
         "basis_label": view.get("basis_label"),
         "permission_indicators": permission,
         "permission_withheld": withheld,
         "duty_contact": _duty_contact(store),
         "official_channels": official_channels(store, purpose="notification"),
-        "rendered_at": now_iso(),
+        "rendered_at": rendered_at,
+        "rendered_at_ist": render_ist(rendered_at),
         "never_grants_permission": catalogue["not_authority"],
     }
 

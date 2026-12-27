@@ -21,7 +21,8 @@ from . import auth, cases, holds as holdsvc, projects
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
-from .quantities import parse_volume, litres_to_str
+from .quantities import (parse_volume, litres_to_str, quantity_view,
+                         render_ist, reporting_window)
 from .util import new_id, now_dt, now_iso, parse_instant, iso_z, canonical_json, sha256_hex
 
 BUCKETS = {
@@ -50,11 +51,19 @@ def parse_amount(raw, unit="L", field="quantity") -> tuple[Decimal, str, str]:
     if any(c.isalpha() for c in text):
         vol = parse_volume(text)
         if vol.is_rate or vol.litres is None:
-            raise validation(f"{field} cannot be a rate unit.", field=field)
+            raise validation(
+                f"{field} cannot be a rate unit; a daily rate is not a quantity.",
+                code="RATE_IS_NOT_A_QUANTITY", field=field,
+                raw=text, rate_unit=vol.unit,
+                interval_required_for_a_rate=True)
         return vol.litres, vol.raw, vol.unit
     vol = parse_volume(f"{text} {unit or 'L'}")
     if vol.is_rate or vol.litres is None:
-        raise validation(f"{field} cannot be a rate unit.", field=field)
+        raise validation(
+            f"{field} cannot be a rate unit; a daily rate is not a quantity.",
+            code="RATE_IS_NOT_A_QUANTITY", field=field,
+            raw=text, rate_unit=vol.unit,
+            interval_required_for_a_rate=True)
     return vol.litres, vol.raw, vol.unit
 
 
@@ -99,6 +108,26 @@ def _public_execution(row: dict) -> dict:
     out = dict(row)
     out["flags"] = json.loads(out.pop("flags_json") or "[]")
     out["exception"] = bool(out["flags"])
+    # PR-35/A16: the original text and its Indian grouping stay beside the
+    # canonical litres; the instants are rendered in IST from the stored UTC.
+    out["quantity"] = quantity_view(out.get("quantity_litres"),
+                                    raw=out.get("quantity_raw"),
+                                    unit=out.get("unit") or "L")
+    for field in ("started_at", "ended_at", "created_at"):
+        value = out.get(field)
+        out[f"{field}_ist"] = render_ist(value) if value else None
+    window = reporting_window(out["started_at"]) if out.get("started_at") else None
+    out["reporting_window"] = {
+        "day": out.get("reporting_day") or (window["day"] if window else None),
+        "label": window["label"] if window else None,
+        "start_utc": out.get("window_start_utc") or (window["start_utc"] if window else None),
+        "end_utc": out.get("window_end_utc") or (window["end_utc"] if window else None),
+        "start_hour": out.get("window_start_hour", 0),
+        "time_zone": "Asia/Kolkata",
+    }
+    if out.get("ended_at") and out.get("started_at"):
+        out["reporting_window"]["crosses_local_day"] = (
+            reporting_window(out["ended_at"])["day"] != reporting_window(out["started_at"])["day"])
     return out
 
 
@@ -254,6 +283,9 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
             raise validation("This source record was already reported with different facts.",
                              code="EXECUTION_SOURCE_CONFLICT",
                              existing_execution_id=existing["id"])
+    # PR-35: the report belongs to a local (IST) reporting window, computed once
+    # and stored, so a 00:10 IST receipt is never filed under the UTC date.
+    window = reporting_window(started)
     decision, cited_id = _selected_decision(store, batch_id, revision_id, relied_decision_id)
     flags = _compute_flags(store, batch, revision_id=revision_id, bucket=bucket_norm,
                            started=started, ended=ended, litres=litres, decision=decision)
@@ -264,8 +296,9 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
             "bucket,direction,started_at,ended_at,quantity_raw,quantity_litres,unit,"
             "quantity_basis,operator_ref,operator_person_id,operator_org_id,"
             "receiving_point,source_ref,deviations_text,relied_decision_id,flags_json,"
-            "incident_review_status,reported_by_person,reported_by_org,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "incident_review_status,reported_by_person,reported_by_org,created_at,"
+            "reporting_day,window_start_utc,window_end_utc,window_start_hour) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (exec_id, batch_id, revision_id, batch["project_id"], route or bucket_norm,
              bucket_norm, direction, iso_z(started), iso_z(ended) if ended else None,
              raw_text, litres_to_str(litres), unit_used, quantity_basis or "",
@@ -273,13 +306,17 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
              receiving_point or "", source_ref, deviations_text or "",
              cited_id, json.dumps(flags, sort_keys=True),
              "required" if flags else "not_required",
-             actor.person_id, actor.acting_org_id, now_iso()))
+             actor.person_id, actor.acting_org_id, now_iso(),
+             window["day"], window["start_utc"], window["end_utc"],
+             window["start_hour"]))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="MOVEMENT_REPORTED", entity_type="execution_report",
                            entity_id=exec_id,
                            payload={"bucket": bucket_norm,
                                     "quantity_litres": litres_to_str(litres),
+                                    "quantity_raw": raw_text,
+                                    "reporting_day": window["day"],
                                     "source_ref": source_ref, "flags": flags,
                                     "incident_review_required": bool(flags)})
     out = get_execution_report(store, actor, exec_id)
@@ -320,6 +357,7 @@ def amend_execution_report(store: Store, actor: Actor, execution_id, *,
          f"{old['quantity_litres']} {old['unit']}"), unit=unit)
     started_raw = started_at or old["started_at"]
     started, ended = _parse_window(started_raw, ended_at or old["ended_at"])
+    window = reporting_window(started)
     decision, cited_id = _selected_decision(store, old["batch_id"], old.get("revision_id"), None)
     flags = _compute_flags(store, batch, revision_id=old.get("revision_id"),
                            bucket=new_bucket, started=started, ended=ended,
@@ -339,8 +377,9 @@ def amend_execution_report(store: Store, actor: Actor, execution_id, *,
             "quantity_raw,quantity_litres,unit,quantity_basis,operator_ref,"
             "operator_person_id,operator_org_id,receiving_point,source_ref,"
             "deviations_text,relied_decision_id,flags_json,incident_review_status,"
-            "reported_by_person,reported_by_org,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "reported_by_person,reported_by_org,created_at,reporting_day,"
+            "window_start_utc,window_end_utc,window_start_hour) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (new_id_value, old["batch_id"], old.get("revision_id"), batch["project_id"],
              old["id"], old["id"], route or old["route"], new_bucket,
              direction or old["direction"], iso_z(started),
@@ -351,7 +390,9 @@ def amend_execution_report(store: Store, actor: Actor, execution_id, *,
              deviations_text or old["deviations_text"],
              cited_id, json.dumps(flags, sort_keys=True),
              "required" if flags else "not_required",
-             actor.person_id, actor.acting_org_id, now_iso()))
+             actor.person_id, actor.acting_org_id, now_iso(),
+             window["day"], window["start_utc"], window["end_utc"],
+             window["start_hour"]))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="EXECUTION_REPORT_AMENDED", entity_type="execution_report",
