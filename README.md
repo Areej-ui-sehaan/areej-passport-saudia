@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 306 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14 + 15 PR-15)
+python3 -m unittest discover -s tests -v          # 322 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14 + 15 PR-15 + 16 PR-16)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -153,6 +153,15 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 
 ```bash
 python3 -m unittest discover -s tests -v          # 306 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 16: Decision audit (PR-16)
+
+[docs/pr-16.md](docs/pr-16.md) describes the PR-16 audit pass over the PR-3 decision slice: reliance is now window-aware (expired authorisations block instead of relying, future windows withhold reliance until a verification after the window opens), issuers and packet linkage resolve at record time, conditions are shape-validated and their fulfilment is re-attested by the independent verifier (unmet prerequisites stay blocked even after both parties act), the issuer cannot verify their own issuance, duplicate external references per revision are idempotent, and receipts can never appear as authorisations. ADR 21 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 322 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 

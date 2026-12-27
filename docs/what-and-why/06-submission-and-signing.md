@@ -74,3 +74,12 @@ structurally rather than by UI care.
 > revisions, and signature history is insertion-ordered. The
 > preview-then-supersede race still fails completion with 412. See
 > [`20-signing-challenge-binding.md`](20-signing-challenge-binding.md).
+
+> **PR-16 audit amendment (ADR 21).** Decision reliance is now
+> window-aware (expired authorisations block instead of relying,
+> future windows withhold reliance until a post-opening verify),
+> issuers and packet linkage resolve before storage, the independent
+> verifier re-attests condition fulfilment, the issuer cannot verify
+> their own issuance, and duplicate external references per revision
+> are idempotent. See
+> [`21-decision-reliance-integrity.md`](21-decision-reliance-integrity.md).
