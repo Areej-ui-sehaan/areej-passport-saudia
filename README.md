@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1028 automated tests
+python3 -m unittest discover -s tests -v          # 1069 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -433,6 +433,39 @@ phone's receipt names its reporting day and shows the grouped volume
 ```bash
 python3 -c "from app.quantities import *; print(render_quantity(120000,'L'), render_quantity(120000,'kL'), render_quantity(120000,'m³'))"
 python3 -c "from app.quantities import *; print(render_ist('2026-10-07T11:10:00Z'), window_label('2026-10-08T00:10:00+05:30'))"
+```
+
+## Implementation — PR 36: Custody (dispatch, proof, rejection, waste)
+
+[docs/pr-36.md](docs/pr-36.md) describes PRD §09's off-site transport row and
+A17. The arithmetic of the acceptance replay was already right
+(`site_balance = opening − Σ accepted`); what the row asks for is the custody
+around it, so the six events of the PRD's table are now six different things. A
+**proposed trip** reserves stock and moves nothing until
+`POST /v1/consignments/{id}/dispatch` moves it once (`ALREADY_DISPATCHED` on a
+second attempt); a gate out carries its challan, vehicle, custodian and
+destination, and may not exceed the stock (`OVER_DISPATCH`). A **receipt** is the
+receiver's record — who received it, when the gate saw it, what exceptions were
+written on it, and the receiver's own document reference — and only that
+reference **proves** the acceptance, so a gate pass alone leaves the trip open
+with `DESTINATION_PROOF_MISSING` until
+`POST /v1/consignments/{id}/destination-proofs` supplies it. A **rejection**
+earns no destination credit and keeps its custody until
+`POST /v1/consignments/{id}/rejection-dispositions` says where the material went;
+a **return** stays inside the site balance rather than being added to it. The
+reconciliation now carries a **custody ledger** that places every litre — at
+source, in transit, accepted at destination, unproven, returned, rejected
+awaiting disposition, reused internally — and names the unresolved remainder
+`unexplained` instead of absorbing it. **Waste documents** are typed, normalised
+onto a catalogue, bound to the competence determination that placed the movement
+in the regime, always `enters_volume_identity: false`, and a challan is not a
+manifest. Closure reads the same ledger, so `DESTINATION_PROOF_MISSING`,
+`REJECTION_AWAITING_DISPOSITION` and `WASTE_RECORDS_MISSING` are blockers there
+too ([docs/pr-36.md](docs/pr-36.md), ADR 50).
+
+```bash
+python3 -m app.transport replay       # the A17 trip from zero: 700 L, unexplained 0, closes yes
+python3 -m app.transport reconcile    # the seeded pilot's custody ledger and trips
 ```
 
 ## Repository contents

@@ -302,14 +302,17 @@ def seed_demo(store: Store) -> dict:
         declared_litres_raw="4.5 kL", movement_basis="Industrial network P-2 (fictional)")
     transport.record_receipt(store, officer, consignment_id=route1["id"],
                              receipt_ref="RCPT-NET-1 (fictional)",
-                             accepted_litres_raw="4.5 kL")
+                             accepted_litres_raw="4.5 kL",
+                             source="Network receiving log NR-1 (fictional)",
+                             observed_at="2026-10-07T09:20:00+05:30")
     route2 = transport.create_consignment(
         store, preparer, batch_id=batch["id"], dispatch_ref="D-7 (fictional)",
         declared_litres_raw="7 kL", movement_basis="Off-site route D-7 (fictional)")
     transport.record_receipt(store, officer, consignment_id=route2["id"],
                              receipt_ref="RCPT-D7 (fictional)",
                              accepted_litres_raw="6.8 kL",
-                             returned_litres_raw="0.2 kL")
+                             returned_litres_raw="0.2 kL",
+                             source="Receiving slip RS-7 (fictional)")
 
     # PR-3 fictional policy (Iteration 5): utility policy owner Meera creates;
     # independent approval by Rohan.  SUBMISSION rules gate sealing; COVERAGE

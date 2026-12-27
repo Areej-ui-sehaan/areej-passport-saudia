@@ -229,7 +229,12 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             lambda a, p, q, b: (200, transport.get_consignment(self.store, a, p["consignment_id"])))
         r("GET", "/v1/batches/{batch_id}/consignments",
             lambda a, p, q, b: (200, {"items": transport.list_consignments(self.store, a, p["batch_id"])}))
+        r("POST", "/v1/consignments/{consignment_id}/dispatch", self.dispatch_trip)
         r("POST", "/v1/consignments/{consignment_id}/receipts", self.record_receipt)
+        r("POST", "/v1/consignments/{consignment_id}/destination-proofs",
+          self.record_destination_proof)
+        r("POST", "/v1/consignments/{consignment_id}/rejection-dispositions",
+          self.record_rejection_disposition)
         r("POST", "/v1/consignments/{consignment_id}/waste-documents",
             self.record_waste_document)
         r("GET", "/v1/batches/{batch_id}/reconciliation",
@@ -1189,7 +1194,42 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             declared_litres_raw=body.get("declared_litres_raw")
             or body.get("declared_litres"),
             movement_basis=body.get("movement_basis") or "",
-            dispatched_at=body.get("dispatched_at"))
+            dispatched_at=body.get("dispatched_at"),
+            trip_state=body.get("trip_state") or "dispatched",
+            destination_ref=body.get("destination_ref") or "",
+            challan_ref=body.get("challan_ref") or "",
+            custodian_person_id=body.get("custodian_person_id"),
+            custodian_org_id=body.get("custodian_org_id"))
+
+    def dispatch_trip(self, actor, params, query, body):
+        return 200, transport.dispatch_trip(
+            self.store, actor, params["consignment_id"],
+            dispatch_ref=body.get("dispatch_ref"),
+            challan_ref=body.get("challan_ref"),
+            vehicle_ref=body.get("vehicle_ref"),
+            custodian_person_id=body.get("custodian_person_id"),
+            custodian_org_id=body.get("custodian_org_id"),
+            dispatched_at=body.get("dispatched_at"),
+            declared_litres_raw=body.get("declared_litres_raw")
+            or body.get("declared_litres"))
+
+    def record_destination_proof(self, actor, params, query, body):
+        return 201, transport.record_destination_proof(
+            self.store, actor, params["consignment_id"],
+            reference=body.get("reference") or body.get("proof_ref"),
+            proof_type=body.get("proof_type") or "RECEIVER_RECORD",
+            receipt_ref=body.get("receipt_ref") or "",
+            issuer_ref=body.get("issuer_ref") or "",
+            proven_litres_raw=body.get("proven_litres_raw"),
+            observed_at=body.get("observed_at"))
+
+    def record_rejection_disposition(self, actor, params, query, body):
+        return 201, transport.record_rejection_disposition(
+            self.store, actor, params["consignment_id"],
+            receipt_ref=body.get("receipt_ref"),
+            disposition=body.get("disposition"),
+            reference=body.get("reference"),
+            custody_holder_ref=body.get("custody_holder_ref") or "")
 
     def record_receipt(self, actor, params, query, body):
         out = transport.record_receipt(
@@ -1200,14 +1240,24 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             rejected_litres_raw=body.get("rejected_litres_raw"),
             accepted_litres=body.get("accepted_litres"),
             returned_litres=body.get("returned_litres"),
-            rejected_litres=body.get("rejected_litres"))
+            rejected_litres=body.get("rejected_litres"),
+            source=body.get("source") or "",
+            observed_at=body.get("observed_at"),
+            exceptions_text=body.get("exceptions") or body.get("exceptions_text") or "",
+            received_by_org=body.get("received_by_org"),
+            received_by_person=body.get("received_by_person"),
+            rejected_custody=body.get("rejected_custody") or "")
         return (200 if out.get("duplicate") else 201), out
 
     def record_waste_document(self, actor, params, query, body):
         return 201, transport.record_waste_document(
             self.store, actor, consignment_id=params["consignment_id"],
             doc_type=body.get("doc_type") or "",
-            reference=body.get("reference") or "")
+            reference=body.get("reference") or "",
+            regime=body.get("regime") or "",
+            determination_ref=body.get("determination_ref") or "",
+            issued_by=body.get("issued_by") or "",
+            counted_litres_raw=body.get("counted_litres_raw"))
 
 
 def _profile_kwargs(body):
