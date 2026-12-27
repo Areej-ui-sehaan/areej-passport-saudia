@@ -84,11 +84,15 @@ class Iter6Handlers:
             acknowledged_by_org=body.get("acknowledged_by_org"))
 
     def correct_hold_scope(self, actor, params, query, body):
+        unc = body.get("scope_uncertain")
+        scope_uncertain = None if unc is None else (
+            unc.strip().lower() in {"1", "true", "yes"}
+            if isinstance(unc, str) else bool(unc))
         return 200, holds.correct_hold_scope(
             self.store, actor, params["hold_id"],
             scope_type=body.get("scope_type") or body.get("scope") or "",
             scope_id=body.get("scope_id"),
-            scope_uncertain=bool(body.get("scope_uncertain", False)),
+            scope_uncertain=scope_uncertain,
             reason=body.get("reason") or "")
 
     def record_field_confirmation(self, actor, params, query, body):
