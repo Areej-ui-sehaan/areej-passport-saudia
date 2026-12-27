@@ -56,7 +56,7 @@ class TestPr21Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-30")
+        self.assertEqual(body["release"], "pr-31")
 
     def test_malformed_percent_tolerance_is_422_not_crash(self):
         officer_tok = self.dev_token(MEERA, "ORG-UTIL-DEMO")
