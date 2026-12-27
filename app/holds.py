@@ -14,6 +14,7 @@ support ticket is never official notice.
 from __future__ import annotations
 
 import json
+from datetime import date, datetime, time, timedelta, timezone
 
 from . import auth, cases, projects
 from .auth import Actor
@@ -36,6 +37,65 @@ HOLD_SOURCES = {"call", "verbal", "written", "email", "in_person", "portal",
 DIRECT_CHANNELS = {"phone", "call", "in_person", "portal", "formal_notice",
                    "direct"}
 ACK_METHODS = DIRECT_CHANNELS
+TERMINAL_HOLD_STATUSES = {"released", "cleared_mistaken"}
+PROGRAMME_FLAG_NAMES = {"PARENT_PROGRAMME_FLAGGED",
+                        "PROGRAMME_SCOPE_NOT_PERMITTED_SCOPED_DOWN"}
+
+
+def _bound_instant(raw, field, *, is_end=False):
+    """Hold time bound -> instant (ADR 23; ADR 21 whole-day semantics):
+    instants pass through parse_instant; date bounds are whole days —
+    `from`/`occurred_at` at 00:00 UTC, `to` exclusive at next midnight."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    text = str(raw)
+    if "T" in text:
+        return parse_instant(text, field)
+    try:
+        d = date.fromisoformat(text)
+    except ValueError:
+        raise validation(f"{field} must be an ISO-8601 instant or date.",
+                         missing_field=field)
+    if is_end:
+        d = d + timedelta(days=1)
+    return datetime.combine(d, time.min, tzinfo=timezone.utc)
+
+
+def _resolve_party_refs(store: Store, person_id=None, org_id=None, *,
+                        person_field="issuer_person_id",
+                        org_field="issuer_org_id"):
+    """Named parties must resolve (ADR 23, mirroring ADR 21): an existing
+    organisation, an active person, and active membership when both are
+    supplied.  Free-text refs (issuer_ref) remain the unstructured path."""
+    if org_id and store.q1("SELECT id FROM organisations WHERE id=?",
+                           (org_id,)) is None:
+        raise validation(f"{org_field} does not resolve to an organisation.",
+                         code="ORG_UNKNOWN", **{org_field: org_id})
+    if person_id:
+        person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
+        if not person or person["status"] != "active":
+            raise validation(f"{person_field} does not resolve to an "
+                             "active person.", code="PERSON_UNRESOLVED",
+                             **{person_field: person_id})
+        if org_id and store.q1(
+                "SELECT id FROM memberships WHERE person_id=? "
+                "AND organisation_id=? AND status='active'",
+                (person_id, org_id)) is None:
+            raise validation(f"{person_field} is not an active member of "
+                             f"{org_field}.", code="PERSON_ORG_MISMATCH",
+                             **{person_field: person_id, org_field: org_id})
+
+
+def _require_not_terminal(hold: dict):
+    """Released holds are history: lifecycle transitions refuse (ADR 23)."""
+    if hold["status"] in TERMINAL_HOLD_STATUSES:
+        raise validation("This hold was already released; its history is "
+                         "preserved and lifecycle transitions are closed.",
+                         code="HOLD_ALREADY_RELEASED", hold_id=hold["id"])
+
+
+def _programme_flagged_value(flags) -> int:
+    return 1 if (PROGRAMME_FLAG_NAMES & set(flags)) else 0
 
 
 # ------------------------------------------------------------------- epochs
@@ -133,13 +193,20 @@ def _norm_scope(scope_type, scope_id, ctx: dict) -> tuple[str, str]:
                          allowed=sorted(set(SCOPE_ALIASES.values())))
     sid = str(scope_id).strip() if scope_id is not None and str(scope_id).strip() else ""
     if not sid:
-        sid = {"BATCH": ctx["batch_id"], "PROJECT": ctx["project_id"],
-               "POINT": ctx["points"][0] if ctx["points"] else "",
-               "EVENT_CLASS": ctx["event_classes"][0] if ctx["event_classes"] else "",
-               "PROGRAMME": ctx.get("programme") or "",
-               "AUTHORITY": ctx["authority_ids"][0] if ctx["authority_ids"] else ""}[stype]
-    if not sid:
-        raise missing_basis(f"scope_id for {stype}")
+        # Defaults only when unambiguous (ADR 23): BATCH/PROJECT/
+        # PROGRAMME are singletons in context; POINT/EVENT_CLASS/
+        # AUTHORITY default only with exactly one candidate — a
+        # protective order must never land on a guessed scope.
+        candidates = {"BATCH": [ctx["batch_id"]],
+                      "PROJECT": [ctx["project_id"]],
+                      "POINT": list(ctx["points"]),
+                      "EVENT_CLASS": list(ctx["event_classes"]),
+                      "PROGRAMME": [ctx.get("programme") or ""],
+                      "AUTHORITY": list(ctx["authority_ids"])}[stype]
+        candidates = [c for c in candidates if c]
+        if len(candidates) != 1:
+            raise missing_basis(f"scope_id for {stype}")
+        sid = candidates[0]
     return stype, sid
 
 
@@ -154,10 +221,12 @@ def _public_hold(store: Store, row) -> dict:
     out["effective_scope_type"], out["effective_scope_id"] = effective_scope(out)
     out["flags"] = json.loads(out.pop("flags_json") or "[]")
     out["field_confirmations"] = [dict(r) for r in store.q(
-        "SELECT * FROM hold_field_confirmations WHERE hold_id=? ORDER BY created_at, id",
+        "SELECT * FROM hold_field_confirmations WHERE hold_id=? "
+        "ORDER BY created_at, rowid",
         (out["id"],))]
     out["escalation_notices"] = [_public_notice(store, r) for r in store.q(
-        "SELECT * FROM escalation_notices WHERE hold_id=? ORDER BY created_at, id",
+        "SELECT * FROM escalation_notices WHERE hold_id=? "
+        "ORDER BY created_at, rowid",
         (out["id"],))]
     return out
 
@@ -206,9 +275,10 @@ def record_hold(store: Store, actor: Actor, *, batch_id=None, project_id=None,
     source = (source or "written").strip().lower()
     if source not in HOLD_SOURCES:
         raise validation("source is not recognised.", allowed=sorted(HOLD_SOURCES))
-    occurred = parse_instant(occurred_at, "occurred_at") if occurred_at else None
-    eff_from = parse_instant(effective_from, "effective_from") if effective_from else occurred
-    eff_to = parse_instant(effective_to, "effective_to") if effective_to else None
+    _resolve_party_refs(store, issuer_person_id, issuer_org_id)
+    occurred = _bound_instant(occurred_at, "occurred_at")
+    eff_from = _bound_instant(effective_from, "effective_from") or occurred
+    eff_to = _bound_instant(effective_to, "effective_to", is_end=True)
     if eff_from and eff_to and eff_to <= eff_from:
         raise validation("effective_to must follow effective_from.")
 
@@ -228,7 +298,7 @@ def record_hold(store: Store, actor: Actor, *, batch_id=None, project_id=None,
     if scope_uncertain:
         flags.append("SCOPE_UNCERTAIN")
         flags.append("PARENT_PROGRAMME_FLAGGED")
-    programme_flagged = 1 if ("PARENT_PROGRAMME_FLAGGED" in flags or scope_uncertain) else 0
+    programme_flagged = _programme_flagged_value(flags)
 
     prof = _profile_for_project(store, proj_id)
     contact = contact_ref or (ctx["profile"]["official_channel"] if ctx.get("profile") else "")
@@ -301,7 +371,8 @@ def get_hold(store: Store, actor: Actor, hold_id) -> dict:
 def list_holds(store: Store, actor: Actor, batch_id) -> list:
     cases.require_batch_access(store, actor, batch_id)
     return [_public_hold(store, dict(r)) for r in store.q(
-        "SELECT * FROM holds WHERE batch_id=? ORDER BY created_at, id", (batch_id,))]
+        "SELECT * FROM holds WHERE batch_id=? ORDER BY created_at, rowid",
+        (batch_id,))]
 
 
 def covering_holds(store: Store, batch: dict, *, revision_id=None, at=None,
@@ -314,7 +385,7 @@ def covering_holds(store: Store, batch: dict, *, revision_id=None, at=None,
     candidates = set(candidate_tuples(ctx))
     covered = []
     for row in store.q("SELECT * FROM holds WHERE status IN ('protective','confirmed') "
-                       "ORDER BY created_at, id"):
+                       "ORDER BY created_at, rowid"):
         h = dict(row)
         stype, sid = effective_scope(h)
         matches = (stype, sid) in candidates
@@ -343,9 +414,14 @@ def confirm_hold(store: Store, actor: Actor, hold_id, *, issuer_ref="",
                  acknowledgement_ref="") -> dict:
     """Confirmation is its own fact, recorded after the protective hold."""
     hold = _hold_or_404(store, hold_id)
+    _require_not_terminal(hold)
     _require_hold_access(store, actor, hold)
     auth.check_action(store, actor, "hold_confirm", project_id=hold["project_id"])
-    eff = parse_instant(effective_from, "effective_from") if effective_from else None
+    _resolve_party_refs(store, issuer_person_id, issuer_org_id)
+    _resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
+                        person_field="acknowledged_by_person",
+                        org_field="acknowledged_by_org")
+    eff = _bound_instant(effective_from, "effective_from")
     now = now_iso()
     with store.tx() as conn:
         conn.execute(
@@ -384,8 +460,16 @@ def confirm_hold(store: Store, actor: Actor, hold_id, *, issuer_ref="",
 def acknowledge_hold(store: Store, actor: Actor, hold_id, *, acknowledgement_ref="",
                      acknowledged_by_person=None, acknowledged_by_org=None) -> dict:
     hold = _hold_or_404(store, hold_id)
+    _require_not_terminal(hold)
     _require_hold_access(store, actor, hold)
     auth.check_action(store, actor, "hold_report", project_id=hold["project_id"])
+    _resolve_party_refs(store, acknowledged_by_person, acknowledged_by_org,
+                        person_field="acknowledged_by_person",
+                        org_field="acknowledged_by_org")
+    if acknowledged_by_person and acknowledged_by_person != actor.person_id:
+        # Asserting receipt for a different person is a duty-officer act
+        # (PRD persona table; ADR 23), not a reporter act.
+        auth.check_action(store, actor, "hold_confirm", project_id=hold["project_id"])
     now = now_iso()
     with store.tx() as conn:
         conn.execute(
@@ -404,8 +488,12 @@ def acknowledge_hold(store: Store, actor: Actor, hold_id, *, acknowledgement_ref
 
 
 def correct_hold_scope(store: Store, actor: Actor, hold_id, *, scope_type, scope_id=None,
-                       scope_uncertain=False, reason="") -> dict:
+                       scope_uncertain=None, reason="") -> dict:
+    """Tri-state uncertainty (ADR 23): None keeps the current value,
+    True sets it (flagging the parent programme), False clears it so the
+    duty owner can resolve the ambiguity §08 requires resolved."""
     hold = _hold_or_404(store, hold_id)
+    _require_not_terminal(hold)
     _require_hold_access(store, actor, hold)
     batch = (cases.require_batch_access(store, actor, hold["batch_id"])
              if hold.get("batch_id") else {"id": "", "project_id": hold["project_id"],
@@ -418,18 +506,26 @@ def correct_hold_scope(store: Store, actor: Actor, hold_id, *, scope_type, scope
     action = "hold_broaden" if widening else "hold_confirm"
     auth.check_action(store, actor, action, project_id=hold["project_id"])
     flags = set(json.loads(hold["flags_json"] or "[]"))
-    if scope_uncertain:
+    if scope_uncertain is None:
+        uncertain_after = bool(hold["scope_uncertain"])
+    elif scope_uncertain:
+        uncertain_after = True
         flags.update({"SCOPE_UNCERTAIN", "PARENT_PROGRAMME_FLAGGED"})
+    else:
+        uncertain_after = False
+        flags.discard("SCOPE_UNCERTAIN")
+        flags.discard("PARENT_PROGRAMME_FLAGGED")
+    uncertainty_changed = uncertain_after != bool(hold["scope_uncertain"])
     now = now_iso()
     with store.tx() as conn:
         conn.execute(
             "UPDATE holds SET corrected_scope_type=?, corrected_scope_id=?, "
             "scope_uncertain=?, programme_flagged=?, flags_json=?, updated_at=? WHERE id=?",
-            (stype, sid, 1 if scope_uncertain else hold["scope_uncertain"],
-             1 if (hold["programme_flagged"] or scope_uncertain) else hold["programme_flagged"],
+            (stype, sid, 1 if uncertain_after else 0,
+             _programme_flagged_value(flags),
              json.dumps(sorted(flags)), now, hold_id))
         tuples = [(old_type, old_id), (stype, sid)]
-        if scope_uncertain and ctx.get("programme"):
+        if uncertainty_changed and ctx.get("programme"):
             tuples.append(("PROGRAMME", ctx["programme"]))
         _bump_epochs(conn, tuples, now)
         store.append_event(conn, organisation_id=actor.acting_org_id,
@@ -506,6 +602,24 @@ def release_hold(store: Store, actor: Actor, hold_id, *, release_kind, reason=""
         if not linked_decision_id:
             raise missing_basis("linked_decision_id (new verified authority decision)")
         dec = store.q1("SELECT * FROM decisions WHERE id=?", (linked_decision_id,))
+        if dec and dec["verification_status"] == "verified":
+            # The discharging decision must belong to the held scope
+            # (ADR 23): a verified decision for another batch cannot
+            # lift this hold.
+            owner = store.q1(
+                "SELECT b.id AS batch_id, b.project_id AS project_id "
+                "FROM decisions d JOIN batch_revisions r ON r.id=d.revision_id "
+                "JOIN batches b ON b.id=r.batch_id WHERE d.id=?",
+                (linked_decision_id,))
+            in_scope = bool(owner) and (
+                owner["batch_id"] == hold["batch_id"] if hold.get("batch_id")
+                else owner["project_id"] == hold["project_id"])
+            if not in_scope:
+                raise validation(
+                    "The linked decision does not belong to the held scope; "
+                    "a revocation must be discharged by a decision for "
+                    "that scope.", code="LINKED_DECISION_SCOPE_MISMATCH",
+                    decision_id=linked_decision_id, hold_id=hold_id)
         if not dec or dec["verification_status"] != "verified":
             raise validation("The linked authority decision is not verified; a "
                              "confirmed revocation requires a new verified "
@@ -613,7 +727,8 @@ def get_escalation_notice(store: Store, actor: Actor, notice_id) -> dict:
 def list_escalation_notices(store: Store, actor: Actor, hold_id) -> list:
     hold = _require_hold_access(store, actor, _hold_or_404(store, hold_id))
     return [_public_notice(store, dict(r)) for r in store.q(
-        "SELECT * FROM escalation_notices WHERE hold_id=? ORDER BY created_at, id",
+        "SELECT * FROM escalation_notices WHERE hold_id=? "
+        "ORDER BY created_at, rowid",
         (hold_id,))]
 
 
