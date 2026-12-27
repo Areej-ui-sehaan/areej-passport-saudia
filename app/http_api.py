@@ -17,8 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import (accessibility, actuals, auth, authority, cases, closeout, custody,
                disclosure, disputes,
                evidence, escalation, exit_delivery, export_package, followups, holds,
-               native_evidence, policies, projects, retention, reviews, signing,
-               status as statussvc, submissions, transport, ui,
+               native_evidence, operations, policies, projects, retention, reviews,
+               signing, status as statussvc, submissions, transport, ui,
                verify as verifiersvc)
 from .db import Store
 from .http_iter6 import Iter6Handlers
@@ -31,6 +31,7 @@ from .http_pr24 import Pr24Handlers
 from .http_pr25 import Pr25Handlers
 from .http_pr29 import Pr29Handlers
 from .http_pr30 import Pr30Handlers
+from .http_pr32 import Pr32Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -43,7 +44,7 @@ def dev_mode_enabled() -> bool:
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
-             Pr29Handlers, Pr30Handlers):
+             Pr29Handlers, Pr30Handlers, Pr32Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -330,6 +331,32 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # core paths this server serves.  It reads markup, never case data.
         r("GET", "/v1/accessibility/audit",
           lambda a, p, q, b: (200, accessibility.audit_pages()))
+        # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
+        # roster, tested fallbacks and the alarm that blocks new reliance.
+        r("GET", "/v1/operations/checks", self.operations_checks)
+        r("GET", "/v1/operations/status", self.operations_checks)
+        r("GET", "/v1/operations/dependencies", self.operations_registry)
+        r("GET", "/v1/operations/incidents", self.list_operations_incidents)
+        r("GET", "/v1/operations/incidents/{incident_id}",
+          self.get_operations_incident)
+        r("POST", "/v1/operations/dependencies/{dependency_key}/interrupt",
+          self.interrupt_dependency)
+        r("POST", "/v1/operations/incidents/{incident_id}/close",
+          self.close_operations_incident)
+        r("GET", "/v1/operations/alerts", self.list_operations_alerts)
+        r("POST", "/v1/operations/alerts/{alert_id}/acknowledge",
+          self.acknowledge_operations_alert)
+        r("GET", "/v1/operations/contacts", self.list_operations_contacts)
+        r("POST", "/v1/operations/contacts", self.register_operations_contact)
+        r("POST", "/v1/operations/contacts/{contact_id}/attest",
+          self.attest_operations_contact)
+        r("POST", "/v1/operations/contacts/{contact_id}/retire",
+          self.retire_operations_contact)
+        r("GET", "/v1/operations/fallbacks", self.list_operations_fallbacks)
+        r("PUT", "/v1/operations/fallbacks/{dependency_key}",
+          self.set_operations_fallback)
+        r("POST", "/v1/operations/fallbacks/{dependency_key}/test",
+          self.test_operations_fallback)
         # PR-24..PR-28 evidence access and disclosure (PRD 10 / 16 / 23).
         r("POST", "/v1/projects/{project_id}/exports", self.build_export)
         r("GET", "/v1/projects/{project_id}/exports", self.list_exports)
@@ -469,7 +496,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-31", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-32", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -1120,6 +1147,10 @@ def make_handler(store: Store, dev_mode: bool):
                 return
             if method == "GET" and path in ("/app", "/app/"):
                 self._send(200, ui.render_index().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path == "/app/operations":
+                self._send(200, ui.render_operations_page().encode("utf-8"),
                            "text/html; charset=utf-8")
                 return
             if method == "GET" and path == "/app/audit":

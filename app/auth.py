@@ -65,7 +65,10 @@ ROLE_ACTIONS = {
                   # PR-29 availability measurement (PRD 11).
                   "availability_admin",
                   # PR-30 recovery: receipts, reconciliation and reopening.
-                  "recovery_admin"},
+                  "recovery_admin",
+                  # PR-32 operations: dependency interruption, the roster and
+                  # the tested fallback instructions.
+                  "operations_admin"},
     "project_admin": {"project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
@@ -122,7 +125,8 @@ ROLE_ACTIONS = {
                                  "export_build", "export_verify",
                                  "retention_admin", "disclosure_review",
                                  "exit_deliver", "verifier_admin",
-                                 "availability_admin", "recovery_admin"},
+                                 "availability_admin", "recovery_admin",
+                                 "operations_admin"},
     "records_officer": {"export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
@@ -133,7 +137,8 @@ ROLE_ACTIONS = {
                         "dispute_open", "dispute_review",
                         "export_build", "export_verify", "retention_admin",
                         "disclosure_review", "exit_deliver", "verifier_admin",
-                        "availability_admin", "recovery_admin"},
+                        "availability_admin", "recovery_admin",
+                        "operations_admin"},
     "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
@@ -163,14 +168,25 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      # opening, sampling, defects and closure all need MFA.
                      "availability_admin",
                      # PR-30: receipts, reconciliation and reopening reliance.
-                     "recovery_admin"}
+                     "recovery_admin",
+                     # PR-32: interrupting a dependency and reopening reliance
+                     # are assurance acts, so they always need MFA.
+                     "operations_admin"}
 
 # PR-30: while a restored copy has not been reconciled (or reopened), nothing
 # that would create, decide, transfer, disclose or dispose may proceed.  Reads
 # and the recovery actions themselves stay reachable — otherwise the copy could
 # be neither inspected nor reconciled.
 RECOVERY_GATE_EXEMPT = {"recovery_admin", "search", "export_metadata",
-                        "export_verify", "restricted_disclosure_access"}
+                        "export_verify", "restricted_disclosure_access",
+                        "operations_admin"}
+
+# PR-32: while a reliance-bearing dependency check is unavailable nothing that
+# creates new reliance may proceed.  The operations actions, reads, exports and
+# recovery stay reachable: a blocked copy has to be inspectable and repairable.
+OPERATIONS_GATE_EXEMPT = {"operations_admin", "recovery_admin", "search",
+                          "export_metadata", "export_verify",
+                          "restricted_disclosure_access"}
 
 SESSION_HOURS = 12
 
@@ -572,6 +588,21 @@ def check_action(store: Store, actor: Actor, action: str, *,
                 "reconciled and reopened.",
                 next_actions=["COMPLETE_RECOVERY_RECONCILIATION"],
                 blocking_reasons=reasons)
+    if action not in OPERATIONS_GATE_EXEMPT:
+        # PRD §11 / PR-32: an unavailable dependency check blocks new reliance
+        # and names the check, rather than answering from a copy that cannot be
+        # trusted.  Dispatch is not acknowledgement: only a closed incident
+        # (with every required alert acknowledged) reopens this gate.
+        from . import operations as _operations
+        blocked = _operations.reliance_block(store)
+        if blocked["blocked"]:
+            raise ApiError(
+                503, "DEPENDENCY_UNAVAILABLE",
+                blocked["message"],
+                next_actions=blocked["next_actions"],
+                checks=blocked["checks"],
+                blocked_by=blocked["blocked_by"],
+                incident_ids=blocked["incident_ids"])
     if org_id == actor.acting_org_id and action in _role_actions(actor):
         if project_id is None:
             return

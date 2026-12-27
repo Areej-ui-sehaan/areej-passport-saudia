@@ -238,10 +238,41 @@ consistent help) are named as manual rather than claimed, and the limits of a
 structural audit are stated in the report itself ([docs/pr-31.md](docs/pr-31.md),
 ADR 41).
 
+## Implementation — PR 32: Operations (dependency health, staffed alarms and the reliance gate)
+
+[docs/pr-32.md](docs/pr-32.md) describes PRD §11's operations row and PRD §24's
+signals. Ten dependencies are now a registry, not a dashboard promise: each
+check names the group that owns it, the group it escalates to, whether its
+outage invalidates reliance, and the fallback instruction that applies.
+`python3 -m app.operations status` evaluates all ten and prints the queue ages,
+the witnessed-against-local sequence heads, the expired grants, the delivery
+failures and the staffed roster; a check whose probe cannot answer is
+`UNAVAILABLE` and a capability absent from the deployment is `DEGRADED`, so an
+unreadable journal is never mistaken for a healthy one. Anything that would
+create, decide, transfer, disclose or dispose now consults
+`operations.reliance_block` through `auth.check_action` and is refused with `503
+DEPENDENCY_UNAVAILABLE` naming the unavailable check, its detail and the incident
+— while reads, the operations actions, recovery and verification exports stay
+reachable so a blocked copy can be inspected and repaired. The acceptance path
+is a single transaction: `POST /v1/operations/dependencies/{key}/interrupt`
+records the incident, raises one alert per staffed contact in the owning and
+escalating groups (computed in each contact's own time zone, across a midnight
+wrap), and closes the gate; if no contact covers the moment the incident is
+recorded `UNALERTED` and reliance stays blocked anyway; an e-mail never counts as
+an acknowledgement, and `POST /v1/operations/incidents/{id}/close` refuses with
+`409 ALERT_UNACKNOWLEDGED` until every required alert is acknowledged through a
+direct channel and the closure names its evidence. Contacts carry a real test
+record and fallbacks count only after a drill (stale after 180 days); the console
+at `/app/operations` shows the reliance banner, the ten checks, the five signal
+groups, the roster, the fallbacks and the open incidents, and its interrupt form
+will not submit until the operator has reviewed which groups will be alerted
+([docs/pr-32.md](docs/pr-32.md), ADR 42).
+
 ```bash
-python3 -m unittest discover -s tests -v          # 755 automated tests
-python3 -m app.accessibility report               # 140/140 checks, RESULT PASS
-BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # accessible core paths at /app
+python3 -m unittest discover -s tests -v          # 816 automated tests
+python3 -m app.accessibility report               # 168/168 checks over 6 pages, RESULT PASS
+python3 -m app.operations status                  # 10 dependency checks + reliance
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations
 ```
 
 ## Repository contents
