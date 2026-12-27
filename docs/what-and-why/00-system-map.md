@@ -85,6 +85,13 @@
 > server-derived, superseded revisions refuse new challenges, and
 > signature history is insertion-ordered; the second-tab race still
 > fails completion with 412 `REVISION_SUPERSEDED`.
+>
+> PR-16 is the PR-16 audit (ADR 21): decision reliance is window-aware
+> (expired ⇒ `blocked_expired`, future ⇒ withheld until a post-opening
+> verify), issuers and submission linkage resolve at record time, the
+> independent verifier re-attests condition fulfilment, the issuer
+> cannot verify their own issuance, and receipts can never appear as
+> authorisations.
 
 This document is the architecture baseline for the second engineering iteration
 (`pr 02`), defined by the Delivery Plan §12 Iteration 4: **PR-05 → PR-10 with

@@ -13,11 +13,13 @@ import os
 import re
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
-from . import (actuals, auth, authority, cases, custody, disputes, evidence,
-               followups, holds, native_evidence, policies, projects, reviews,
-               signing, status as statussvc, submissions, transport)
+from . import (accessibility, actuals, auth, authority, cases, closeout, custody,
+               disclosure, disputes,
+               evidence, escalation, exit_delivery, export_package, followups, holds,
+               native_evidence, operations, policies, projects, retention, reviews,
+               signing, status as statussvc, submissions, transport, ui,
+               verify as verifiersvc)
 from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
@@ -25,10 +27,14 @@ from .http_pr07 import Pr07Handlers
 from .http_pr08 import Pr08Handlers
 from .http_pr09 import Pr09Handlers
 from .http_pr10 import Pr10Handlers
+from .http_pr24 import Pr24Handlers
+from .http_pr25 import Pr25Handlers
+from .http_pr29 import Pr29Handlers
+from .http_pr30 import Pr30Handlers
+from .http_pr32 import Pr32Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
-STATIC_DIR = Path(__file__).parent / "static"
 SENSITIVE_PATHS = ("/accept", "/dev/sessions")
 
 
@@ -37,7 +43,8 @@ def dev_mode_enabled() -> bool:
 
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
-             Pr09Handlers, Pr10Handlers):
+             Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
+             Pr29Handlers, Pr30Handlers, Pr32Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -112,7 +119,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
     def _register(self):
         r = self.route
         r("GET", "/health", self.health, auth_required=False)
-        r("GET", "/v1/dev/users", self.dev_users)
+        # The accessible sign-in panel needs the fictional demo identities
+        # before it holds a session; the handler refuses outside dev mode.
+        r("GET", "/v1/dev/users", self.dev_users, auth_required=False)
         r("POST", "/v1/dev/sessions", self.dev_session, auth_required=False)
         r("POST", "/v1/organisations", self.create_org, auth_required=False)
         r("GET", "/v1/organisations/{org_id}", self.get_org)
@@ -279,7 +288,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/holds/{hold_id}/escalations", self.create_escalation)
         r("GET", "/v1/holds/{hold_id}/escalations", self.list_escalations)
         r("GET", "/v1/escalation-notices/{notice_id}",
-            lambda a, p, q, b: (200, holds.get_escalation_notice(self.store, a, p["notice_id"])))
+            lambda a, p, q, b: (200, escalation.get_escalation_notice(self.store, a, p["notice_id"])))
         r("POST", "/v1/escalation-notices/{notice_id}/attempts", self.record_escalation_attempt)
         r("POST", "/v1/escalation-notices/{notice_id}/acknowledge", self.acknowledge_escalation)
         r("POST", "/v1/escalation-notices/{notice_id}/assign-backup", self.assign_backup)
@@ -294,9 +303,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/execution-reports/{execution_id}/incident-review", self.record_incident_review)
         r("POST", "/v1/batches/{batch_id}/closeout-runs", self.create_closeout)
         r("GET", "/v1/batches/{batch_id}/closeout-runs",
-            lambda a, p, q, b: (200, {"items": actuals.list_closeouts(self.store, a, p["batch_id"])}))
+            lambda a, p, q, b: (200, {"items": closeout.list_closeouts(self.store, a, p["batch_id"])}))
         r("GET", "/v1/closeout-runs/{closeout_id}",
-            lambda a, p, q, b: (200, actuals.get_closeout(self.store, a, p["closeout_id"])))
+            lambda a, p, q, b: (200, closeout.get_closeout(self.store, a, p["closeout_id"])))
         # PR-22 follow-up
         r("POST", "/v1/followup-definitions", self.create_followup_definition)
         r("GET", "/v1/followup-definitions",
@@ -318,10 +327,176 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/disputes/{dispute_id}/counterstatement", self.record_counterstatement)
         r("POST", "/v1/disputes/{dispute_id}/assign-reviewer", self.assign_dispute_reviewer)
         r("POST", "/v1/disputes/{dispute_id}/resolve", self.resolve_dispute)
+        # PR-31 access (PRD 11): the structural WCAG 2.2 AA report over the
+        # core paths this server serves.  It reads markup, never case data.
+        r("GET", "/v1/accessibility/audit",
+          lambda a, p, q, b: (200, accessibility.audit_pages()))
+        # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
+        # roster, tested fallbacks and the alarm that blocks new reliance.
+        r("GET", "/v1/operations/checks", self.operations_checks)
+        r("GET", "/v1/operations/status", self.operations_checks)
+        r("GET", "/v1/operations/dependencies", self.operations_registry)
+        r("GET", "/v1/operations/incidents", self.list_operations_incidents)
+        r("GET", "/v1/operations/incidents/{incident_id}",
+          self.get_operations_incident)
+        r("POST", "/v1/operations/dependencies/{dependency_key}/interrupt",
+          self.interrupt_dependency)
+        r("POST", "/v1/operations/incidents/{incident_id}/close",
+          self.close_operations_incident)
+        r("GET", "/v1/operations/alerts", self.list_operations_alerts)
+        r("POST", "/v1/operations/alerts/{alert_id}/acknowledge",
+          self.acknowledge_operations_alert)
+        r("GET", "/v1/operations/contacts", self.list_operations_contacts)
+        r("POST", "/v1/operations/contacts", self.register_operations_contact)
+        r("POST", "/v1/operations/contacts/{contact_id}/attest",
+          self.attest_operations_contact)
+        r("POST", "/v1/operations/contacts/{contact_id}/retire",
+          self.retire_operations_contact)
+        r("GET", "/v1/operations/fallbacks", self.list_operations_fallbacks)
+        r("PUT", "/v1/operations/fallbacks/{dependency_key}",
+          self.set_operations_fallback)
+        r("POST", "/v1/operations/fallbacks/{dependency_key}/test",
+          self.test_operations_fallback)
+        # PR-24..PR-28 evidence access and disclosure (PRD 10 / 16 / 23).
+        r("POST", "/v1/projects/{project_id}/exports", self.build_export)
+        r("GET", "/v1/projects/{project_id}/exports", self.list_exports)
+        # PRD 17 export contract: 202 job, entitlement rechecked at assembly
+        # and again at download.
+        r("POST", "/v1/projects/{project_id}/export-jobs",
+          self.request_export_job)
+        r("GET", "/v1/projects/{project_id}/export-jobs", self.list_export_jobs)
+        r("GET", "/v1/export-jobs/{job_id}", self.get_export_job)
+        r("POST", "/v1/export-jobs/{job_id}/assemble", self.assemble_export_job)
+        r("GET", "/v1/export-jobs/{job_id}/download", self.download_export_job)
+        r("GET", "/v1/exports/{package_id}", self.get_export)
+        r("GET", "/v1/exports/{package_id}/bundle", self.export_bundle)
+        r("POST", "/v1/exports/{package_id}/verify", self.verify_export)
+        r("GET", "/v1/exports/{package_id}/verifications",
+          self.list_export_verifications)
+        r("POST", "/v1/exports/{package_id}/disclosure-reviews",
+          self.request_disclosure)
+        r("GET", "/v1/exports/{package_id}/disclosure-reviews",
+          self.list_disclosure_reviews)
+        r("POST", "/v1/disclosure-reviews/{review_id}/decision",
+          self.decide_disclosure)
+        r("GET", "/v1/disclosure-reviews/{review_id}",
+          self.get_disclosure_review)
+        r("GET", "/v1/disclosure-reviews/{review_id}/exemptions",
+          self.list_disclosure_exemptions)
+        r("GET", "/v1/disclosure-reviews/{review_id}/third-parties",
+          self.list_disclosure_third_parties)
+        r("POST", "/v1/disclosure-reviews/{review_id}/representations",
+          self.record_third_party_representation)
+        r("POST", "/v1/disclosure-reviews/{review_id}/third-party-waivers",
+          self.waive_third_party_notice)
+        r("POST", "/v1/disclosure-reviews/{review_id}/derivative",
+          self.build_derivative)
+        r("GET", "/v1/projects/{project_id}/field-classifications",
+          self.list_field_classifications)
+        r("POST", "/v1/projects/{project_id}/field-classifications",
+          self.define_field_classification)
+        r("POST", "/v1/projects/{project_id}/retention-schedules",
+          self.define_retention_schedule)
+        r("GET", "/v1/projects/{project_id}/retention-schedules",
+          self.list_retention_schedules)
+        r("GET", "/v1/batches/{batch_id}/retention-obligations",
+          self.retention_obligations)
+        r("POST", "/v1/projects/{project_id}/preservation-holds",
+          self.place_preservation_hold)
+        r("GET", "/v1/projects/{project_id}/preservation-holds",
+          self.list_preservation_holds)
+        r("POST", "/v1/preservation-holds/{hold_id}/release",
+          self.release_preservation_hold)
+        r("POST", "/v1/batches/{batch_id}/disposition-requests",
+          self.request_disposition)
+        r("GET", "/v1/batches/{batch_id}/disposition-requests",
+          self.list_dispositions)
+        r("GET", "/v1/batches/{batch_id}/retrieval", self.retrieve_records)
+        r("GET", "/v1/projects/{project_id}/retention-classification",
+          self.retention_classification)
+        r("POST", "/v1/batches/{batch_id}/retention-reviews",
+          self.raise_retention_review)
+        r("GET", "/v1/batches/{batch_id}/retention-reviews",
+          self.list_retention_reviews)
+        r("POST", "/v1/retention-reviews/{review_id}/resolve",
+          self.resolve_retention_review)
+        r("POST", "/v1/dispositions/{disposition_id}/approve",
+          self.approve_disposition)
+        r("POST", "/v1/dispositions/{disposition_id}/execute",
+          self.execute_disposition)
+        r("GET", "/v1/dispositions/{disposition_id}/certificate",
+          self.disposition_certificate)
+        r("GET", "/v1/batches/{batch_id}/retention-conflicts",
+          self.list_retention_conflicts)
+        r("POST", "/v1/retention-conflicts/{conflict_id}/resolve",
+          self.resolve_retention_conflict)
+        r("POST", "/v1/batches/{batch_id}/restore", self.restore_batch)
+        r("POST", "/v1/projects/{project_id}/exit-plan", self.define_exit_plan)
+        r("GET", "/v1/projects/{project_id}/exit-plan", self.get_exit_plan)
+        r("GET", "/v1/projects/{project_id}/retention-horizon",
+          self.project_retention_horizon)
+        r("POST", "/v1/projects/{project_id}/exit-deliveries",
+          self.create_exit_delivery)
+        r("GET", "/v1/projects/{project_id}/exit-deliveries",
+          self.list_exit_deliveries)
+        r("GET", "/v1/exit-deliveries/{delivery_id}", self.get_exit_delivery)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/accept",
+          self.accept_exit_delivery)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/deactivate",
+          self.deactivate_exit_account)
+        r("POST", "/v1/exit-deliveries/{delivery_id}/verify",
+          self.verify_exit_delivery)
+        # PR-29 availability and usability (PRD 11): declared measurement
+        # windows, observed samples, defects and the computed report.
+        r("POST", "/v1/reliability/windows", self.open_reliability_window)
+        r("GET", "/v1/reliability/windows", self.list_reliability_windows)
+        r("GET", "/v1/reliability/windows/{window_id}",
+          self.get_reliability_window)
+        r("POST", "/v1/reliability/windows/{window_id}/samples",
+          self.record_reliability_samples)
+        r("POST", "/v1/reliability/windows/{window_id}/defects",
+          self.record_reliability_defect)
+        r("POST", "/v1/reliability/windows/{window_id}/accept-profile",
+          self.accept_reliability_profile)
+        r("POST", "/v1/reliability/windows/{window_id}/close",
+          self.close_reliability_window)
+        r("GET", "/v1/reliability/status", self.reliability_status)
+        r("GET", "/v1/batches/{batch_id}/live", self.live_case_detail)
+        # PR-30 recovery (PRD 11): independent receipts, isolated-copy
+        # reconciliation, reliance reopening.
+        r("POST", "/v1/recovery/receipts", self.issue_recovery_receipt)
+        r("GET", "/v1/recovery/receipts", self.list_recovery_receipts)
+        r("POST", "/v1/recovery/receipts/backfill",
+          self.backfill_recovery_receipts)
+        r("GET", "/v1/recovery/journal", self.recovery_journal)
+        r("POST", "/v1/recovery/runs", self.open_recovery_run)
+        r("GET", "/v1/recovery/runs", self.list_recovery_runs)
+        r("GET", "/v1/recovery/runs/{run_id}", self.get_recovery_run)
+        r("POST", "/v1/recovery/runs/{run_id}/reopen", self.reopen_recovery_run)
+        r("GET", "/v1/recovery/status", self.recovery_status)
+        r("GET", "/v1/recovery/snapshot", self.recovery_snapshot)
+        # PR-25 verifier handover (PRD 16 / A08): pinned releases, fixtures,
+        # the offline kit and retirement attestation.
+        r("POST", "/v1/verifier-releases", self.register_verifier_release)
+        r("GET", "/v1/verifier-releases", self.list_verifier_releases)
+        r("GET", "/v1/verifier-releases/{release_id}", self.get_verifier_release)
+        r("POST", "/v1/verifier-releases/{release_id}/retire",
+          self.retire_verifier_release)
+        r("POST", "/v1/archive-fixtures", self.register_archive_fixture)
+        r("GET", "/v1/archive-fixtures", self.list_archive_fixtures)
+        r("GET", "/v1/verifier-compatibility", self.verifier_compatibility)
+        r("GET", "/v1/projects/{project_id}/verifier-coverage",
+          self.verifier_coverage)
+        r("POST", "/v1/verifier-kits", self.publish_verifier_kit)
+        r("GET", "/v1/verifier-kits", self.list_verifier_kits)
+        r("GET", "/v1/verifier-kits/{kit_id}", self.get_verifier_kit)
+        r("GET", "/v1/verifier-kits/{kit_id}/bundle", self.verifier_kit_bundle)
+        r("POST", "/v1/verifier-kits/{kit_id}/self-check",
+          self.verifier_kit_self_check)
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-15",
+        return 200, {"status": "ok", "release": "pr-32", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -671,7 +846,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # --------------------------------------------------- PR-16 decisions --
     def record_decision(self, actor, params, query, body):
-        return 201, signing.record_decision(
+        out = signing.record_decision(
             self.store, actor, revision_id=body.get("revision_id"),
             submission_id=body.get("submission_id"),
             intent=body.get("intent") or "",
@@ -685,9 +860,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             effective_to=body.get("effective_to"),
             conditions=body.get("conditions") or [],
             note=body.get("note") or "")
+        return (200 if out.get("duplicate") else 201), out
 
     def verify_decision(self, actor, params, query, body):
-        return 200, signing.verify_decision(self.store, actor, params["decision_id"])
+        return 200, signing.verify_decision(self.store, actor, params["decision_id"], conditions=body.get("conditions"))
 
     # --------------------------------------------------- PR-38 native evidence --
     def register_artefact(self, actor, params, query, body):
@@ -962,11 +1138,28 @@ def make_handler(store: Store, dev_mode: bool):
             body = self.rfile.read(length) if length else b""
             path = urllib.parse.urlparse(self.path).path
             # The UI is the only non-API surface; it exposes no data itself,
-            # all data flows through authenticated /v1 calls.
+            # all data flows through authenticated /v1 calls.  The pages are
+            # rendered by app.ui so their accessible structure is checked by
+            # the same code the tests and /v1/accessibility/audit read.
             if method == "GET" and path in ("/", "/index.html"):
-                page = STATIC_DIR / "index.html"
-                data = page.read_bytes() if page.exists() else b"<h1>Batch Passport</h1>"
-                self._send(200, data, "text/html; charset=utf-8")
+                self._send(200, ui.render_index().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path in ("/app", "/app/"):
+                self._send(200, ui.render_index().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path == "/app/operations":
+                self._send(200, ui.render_operations_page().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path == "/app/audit":
+                self._send(200, accessibility.report_page().encode("utf-8"),
+                           "text/html; charset=utf-8")
+                return
+            if method == "GET" and path in ui.PAGES:
+                self._send(200, ui.PAGES[path]().encode("utf-8"),
+                           "text/html; charset=utf-8")
                 return
             try:
                 status, payload = router.dispatch(method, self.path, self.headers, body)
@@ -994,5 +1187,5 @@ def serve(port: int, db_path: str, dev_mode: bool):
         from .seed import seed_demo
         seed_demo(store)
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(store, dev_mode))
-    print(f"Batch Passport PR-15 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
+    print(f"Batch Passport PR-23 listening on 0.0.0.0:{port} dev_mode={dev_mode}", flush=True)
     server.serve_forever()

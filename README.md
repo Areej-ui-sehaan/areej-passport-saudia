@@ -24,7 +24,7 @@ Planning drafts for discovery and pilot design, plus the first engineering slice
 [docs/pr-1.md](docs/pr-1.md) describes the first build iteration: organisations, invitations, MFA-gated sensitive roles, scoped grants with commit-time rechecks, project party maps, immutable site/authority profiles, and the instrument-scope / route-obligation evaluator (PR-01–PR-04, PR-33, PR-34; acceptance A01/A14/A15). It runs on the Python 3.11 standard library only (SQLite + `http.server`, no dependencies to install):
 
 ```bash
-python3 -m unittest discover -s tests -v          # 306 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14 + 15 PR-15)
+python3 -m unittest discover -s tests -v          # 322 automated tests (31 PR-1 + 39 PR-2 + 24 PR-3 + 28 PR-4 + 20 PR-5 + 19 PR-6 + 14 PR-7 + 14 PR-8 + 22 PR-9 + 21 PR-10 + 13 PR-11 + 13 PR-12 + 16 PR-13 + 17 PR-14 + 15 PR-15 + 16 PR-16)
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
 ```
 
@@ -154,6 +154,125 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.
 ```bash
 python3 -m unittest discover -s tests -v          # 306 automated tests
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 16: Decision audit (PR-16)
+
+[docs/pr-16.md](docs/pr-16.md) describes the PR-16 audit pass over the PR-3 decision slice: reliance is now window-aware (expired authorisations block instead of relying, future windows withhold reliance until a verification after the window opens), issuers and packet linkage resolve at record time, conditions are shape-validated and their fulfilment is re-attested by the independent verifier (unmet prerequisites stay blocked even after both parties act), the issuer cannot verify their own issuance, duplicate external references per revision are idempotent, and receipts can never appear as authorisations. ADR 21 lives in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 322 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 24–28: Evidence access and disclosure (export, verify, retain, disclose, exit)
+
+[docs/pr-24.md](docs/pr-24.md) … [docs/pr-28.md](docs/pr-28.md) describe the seventh iteration (Delivery Plan §12, PRD §10): a signed export package bounded by a committed sequence — reproducible content hashes despite different packaging dates, readable chronology, originals rather than references, and a redacted derivative that can never claim original completeness (PR-24); an offline verifier with independently supplied signer roots and distinct outcomes for a changed byte, a removed attachment and an omitted timestamp chain (PR-25); retention obligations resolved by record class and party where a cancellation during a hold leaves the records retrievable and no organisation can lift another's preservation hold (PR-26). The PR-26 amendment follows PRD §23 further: a schedule names the instrument that creates the duty and the trigger date, ICT logs keep the CERT-In 180-day minimum while research use stays restricted and off by default, a record class with no schedule is an exception in the classification queue and an unresolved obligation is held for review and escalated to an accountable officer with a review date, `AUTHORISED` now waits for a party owner's approval before execution rechecks holds immediately before disposition and writes a disposal certificate with its ledger digest and backup expiry, a contractor seeking deletion under another organisation's hold gets a logged and referred conflict with reads segregated to the hold owner, and a restore applies the disposition ledger so disposed classes come back withheld ([docs/pr-26.md](docs/pr-26.md), ADR 36); a restricted/shared/releasable field register with designated-reviewer disclosure decisions, an independent second check and omissions bounded by the approval (PR-27). The PR-27 amendment implements the procedure that row points at: every withheld category names its Right to Information exemption clause with a basis and a s.8(2) public-interest override that releases instead of withholding, the decision records whether the record could be severed under s.10 (`PARTIAL_RELEASE` / `FULL_RELEASE` / `WITHHELD_IN_FULL` with a reason), third parties served under s.11 have a ten-day representation window and a written waiver, an objection must be answered on the statute rather than by a confidentiality mark, and the original package keeps its digest and completeness claim while the derivative carries the frozen decision basis ([docs/pr-27.md](docs/pr-27.md), ADR 37); and an exit delivery that hands a copy and a verifier to both approved destinations, records acceptance, residual obligations and deactivation, and lets a utility custodian verify the retained package after the billed account closes (PR-28). The PR-28 amendment implements the rest of PRD §23's exit clauses: an exit plan recorded before the first live case names the successor and who bears transfer, cost and post-closure funding, and supersedes rather than rewrites its predecessor; a delivery cannot be made without it and cannot rename its successor; the delivered verifier is pinned to a supported release and its support window must outlive the project's longest binding retention obligation (a shorter window is refused, and every delivery states `VALID`/`LAPSED`); closure checks the custodian's copy is still the retained package and snapshots the protective holds then in force; and after closure only the designated custodian may verify, with the result stating its own independence and the plan's funding and retrieval references ([docs/pr-28.md](docs/pr-28.md), ADR 38). The PR-25 amendment completes PRD §16's handover clause: a checksum-pinned verifier release published as an offline kit with a specification, a signed example and deliberately failed fixtures, compatibility fixtures per archive format version, retirement that requires a tested migration against the preserved original, and trust resolved at the stated signing time rather than at verification time ([docs/pr-25.md](docs/pr-25.md), ADR 34). The second PR-25 amendment implements PRD §17's export contract — a request records cutoff, purpose and permitted audience and answers `202` with a job id, and entitlement is rechecked at assembly and again at download, so a lapse names the moment of the check instead of producing a smaller package — and PRD §16's *newest externally witnessed sequence*: the verifier reports the sequence a checkpoint actually witnesses (`newest_witnessed_seq`, `witnessed_horizon`), distinguishes an intact prefix with an unwitnessed tail (`UNWITNESSED_TAIL`) from an archive that stops before a witnessed sequence (`HISTORICAL_ONLY`), and never lets a valid prefix stand in for the whole history (A08). ADRs 29–41 live in [docs/what-and-why/](docs/what-and-why/).
+
+```bash
+python3 -m unittest discover -s tests -v          # 755 automated tests
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # demo UI + API on http://127.0.0.1:8000
+```
+
+## Implementation — PR 29: Availability and usability measurement (reliability)
+
+[docs/pr-29.md](docs/pr-29.md) describes the eighth iteration (PRD §11): a
+declared measurement window freezes the pilot profile before any load is
+applied, so a rehearsal reports `pilot_profile: false` instead of inheriting the
+label; every sample names its core operation, latency and outcome, and a read
+also carries the committed sequence it was served at and the head it observed —
+a read behind the head is counted as stale, excluded from successes and never
+treated as a successful live read, whatever the client claims; the report
+carries p50/p95/p99 per operation with sample sizes, errors, timeouts, stale
+read count and availability against the 99.9% target, with external signing
+refused as a core sample because PRD §11 excludes it; too few samples is
+`INSUFFICIENT_DATA` rather than `PASS`; a safety-relevant defect makes the
+verdict `BLOCKED` even at 100% availability; and the release gate accepts only a
+pilot-profile pass or a lesser profile accepted on the record with its basis
+([docs/pr-29.md](docs/pr-29.md), ADR 39). The live read (`GET
+/v1/batches/{id}/live`) states its watermark and hides current authority once a
+confirmation is 30 seconds old. `python3 -m app.loadtest` runs the 30-minute
+mixed test at 50 sessions, 100,000 case revisions, 10% writes and file workers,
+reporting the percentiles, errors and sample sizes.
+
+## Implementation — PR 30: Recovery (independent receipts, isolated restore, reliance gate)
+
+[docs/pr-30.md](docs/pr-30.md) describes PRD §11's recovery row: acknowledged
+evidence and committed protective stops are receipted into a hash-chained
+journal **outside** the database, so a restore can be compared with something
+the database cannot fabricate; `python3 -m app.recovery drill` restores an
+isolated copy with SQLite's online backup and reconciles it against that
+journal, comparing the sequence heads (restored, receipted, gap, lost commits,
+loss window), the object inventory both ways (missing, changed digest,
+unreceipted) and the committed stops, and enforcing the four-hour recovery and
+five-minute loss targets against the declared incident time; a receipted stop
+missing from the copy blocks reconciliation outright and reopening is refused
+with the missing stop named; and while a copy is unreconciled or unreopened
+`auth.check_action` answers `423 RELIANCE_BLOCKED` for anything that would
+create, decide, transfer, disclose or dispose, while reads, verification
+exports and the recovery actions stay reachable ([docs/pr-30.md](docs/pr-30.md),
+ADR 40).
+
+## Implementation — PR 31: Access (WCAG 2.2 AA for the core paths)
+
+[docs/pr-31.md](docs/pr-31.md) describes PRD §11's access row. The static demo
+page is gone: the web surface is now five rendered pages — a return, a stop
+report, an export request, a review-before-signing step and the conformance
+report itself — served by `app/ui.py` and drawn only from the versioned API.
+Each page carries a skip link, one `main`, ordered headings, labelled controls,
+help text wired with `aria-describedby`, an alert region focus can move to and a
+`role="status"` region every result is written into; states are a symbol, a word
+and a border (`■ HELD`, `▲ REVIEW`, `● READY`), never a colour alone; focus is
+drawn with a 3px `:focus-visible` outline that no rule removes, scrolls clear of
+anything and meets the 24px target size; the layout reflows to one column at
+200% zoom with no fixed-height or `nowrap` text, so no decision text is hidden;
+and signing is preceded by a review panel that lists the revision, quantity,
+declaration, sealed state, decision and conditions, with the sign control
+`disabled` until the reviewer confirms. `app/accessibility.py` audits the markup
+that actually ships — 140 structural checks across 21 WCAG 2.2 criteria, with
+eleven text and eight non-text contrast pairs measured from their hex values,
+and thirteen tests that inject a defect and require the matching rule to fail —
+and publishes the result as `GET /v1/accessibility/audit`, as `/app/audit` and as
+`python3 -m app.accessibility` (exit 3 on failure). Two criteria (keyboard trap,
+consistent help) are named as manual rather than claimed, and the limits of a
+structural audit are stated in the report itself ([docs/pr-31.md](docs/pr-31.md),
+ADR 41).
+
+## Implementation — PR 32: Operations (dependency health, staffed alarms and the reliance gate)
+
+[docs/pr-32.md](docs/pr-32.md) describes PRD §11's operations row and PRD §24's
+signals. Ten dependencies are now a registry, not a dashboard promise: each
+check names the group that owns it, the group it escalates to, whether its
+outage invalidates reliance, and the fallback instruction that applies.
+`python3 -m app.operations status` evaluates all ten and prints the queue ages,
+the witnessed-against-local sequence heads, the expired grants, the delivery
+failures and the staffed roster; a check whose probe cannot answer is
+`UNAVAILABLE` and a capability absent from the deployment is `DEGRADED`, so an
+unreadable journal is never mistaken for a healthy one. Anything that would
+create, decide, transfer, disclose or dispose now consults
+`operations.reliance_block` through `auth.check_action` and is refused with `503
+DEPENDENCY_UNAVAILABLE` naming the unavailable check, its detail and the incident
+— while reads, the operations actions, recovery and verification exports stay
+reachable so a blocked copy can be inspected and repaired. The acceptance path
+is a single transaction: `POST /v1/operations/dependencies/{key}/interrupt`
+records the incident, raises one alert per staffed contact in the owning and
+escalating groups (computed in each contact's own time zone, across a midnight
+wrap), and closes the gate; if no contact covers the moment the incident is
+recorded `UNALERTED` and reliance stays blocked anyway; an e-mail never counts as
+an acknowledgement, and `POST /v1/operations/incidents/{id}/close` refuses with
+`409 ALERT_UNACKNOWLEDGED` until every required alert is acknowledged through a
+direct channel and the closure names its evidence. Contacts carry a real test
+record and fallbacks count only after a drill (stale after 180 days); the console
+at `/app/operations` shows the reliance banner, the ten checks, the five signal
+groups, the roster, the fallbacks and the open incidents, and its interrupt form
+will not submit until the operator has reviewed which groups will be alerted
+([docs/pr-32.md](docs/pr-32.md), ADR 42).
+
+```bash
+python3 -m unittest discover -s tests -v          # 816 automated tests
+python3 -m app.accessibility report               # 168/168 checks over 6 pages, RESULT PASS
+python3 -m app.operations status                  # 10 dependency checks + reliance
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations
 ```
 
 ## Repository contents

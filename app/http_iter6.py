@@ -4,7 +4,7 @@ stays a thin registration/transport layer; Router inherits these methods.
 """
 from __future__ import annotations
 
-from . import actuals, disputes, followups, holds, status as statussvc
+from . import actuals, closeout, disputes, escalation, followups, holds, status as statussvc
 from .errors import validation
 
 
@@ -84,11 +84,15 @@ class Iter6Handlers:
             acknowledged_by_org=body.get("acknowledged_by_org"))
 
     def correct_hold_scope(self, actor, params, query, body):
+        unc = body.get("scope_uncertain")
+        scope_uncertain = None if unc is None else (
+            unc.strip().lower() in {"1", "true", "yes"}
+            if isinstance(unc, str) else bool(unc))
         return 200, holds.correct_hold_scope(
             self.store, actor, params["hold_id"],
             scope_type=body.get("scope_type") or body.get("scope") or "",
             scope_id=body.get("scope_id"),
-            scope_uncertain=bool(body.get("scope_uncertain", False)),
+            scope_uncertain=scope_uncertain,
             reason=body.get("reason") or "")
 
     def record_field_confirmation(self, actor, params, query, body):
@@ -108,7 +112,7 @@ class Iter6Handlers:
             linked_decision_id=body.get("linked_decision_id"))
 
     def create_escalation(self, actor, params, query, body):
-        return 201, holds.create_escalation_notice(
+        return 201, escalation.create_escalation_notice(
             self.store, actor, params["hold_id"],
             recipient_ref=body.get("recipient_ref") or "",
             recipient_person_id=body.get("recipient_person_id"),
@@ -121,10 +125,10 @@ class Iter6Handlers:
             notice_type=body.get("notice_type") or "direct_contact")
 
     def list_escalations(self, actor, params, query, body):
-        return 200, {"items": holds.list_escalation_notices(self.store, actor, params["hold_id"])}
+        return 200, {"items": escalation.list_escalation_notices(self.store, actor, params["hold_id"])}
 
     def record_escalation_attempt(self, actor, params, query, body):
-        return 201, holds.record_escalation_attempt(
+        return 201, escalation.record_escalation_attempt(
             self.store, actor, params["notice_id"],
             channel=body.get("channel"), outcome=body.get("outcome") or "",
             attempted_at=body.get("attempted_at"),
@@ -136,21 +140,21 @@ class Iter6Handlers:
             backup_org_id=body.get("backup_org_id"))
 
     def acknowledge_escalation(self, actor, params, query, body):
-        return 200, holds.acknowledge_escalation(
+        return 200, escalation.acknowledge_escalation(
             self.store, actor, params["notice_id"],
             method=body.get("method") or "", response_ref=body.get("response_ref") or "",
             acknowledged_by_person=body.get("acknowledged_by_person"),
             acknowledged_by_org=body.get("acknowledged_by_org"))
 
     def assign_backup(self, actor, params, query, body):
-        return 200, holds.assign_backup(
+        return 200, escalation.assign_backup(
             self.store, actor, params["notice_id"],
             backup_ref=body.get("backup_ref") or "",
             backup_person_id=body.get("backup_person_id"),
             backup_org_id=body.get("backup_org_id"))
 
     def reconcile_escalation(self, actor, params, query, body):
-        return 200, holds.reconcile_escalation(
+        return 200, escalation.reconcile_escalation(
             self.store, actor, params["notice_id"],
             formal_notice_ref=body.get("formal_notice_ref") or "")
 
@@ -194,7 +198,7 @@ class Iter6Handlers:
             outcome_ref=body.get("outcome_ref") or "", note=body.get("note") or "")
 
     def create_closeout(self, actor, params, query, body):
-        return 201, actuals.create_closeout(
+        return 201, closeout.create_closeout(
             self.store, actor, params["batch_id"],
             revision_id=body.get("revision_id"),
             tolerance_litres_raw=body.get("tolerance_litres_raw"),
@@ -263,6 +267,7 @@ class Iter6Handlers:
             independent_reviewer_person_id=body.get("independent_reviewer_person_id"),
             independent_reviewer_org_id=body.get("independent_reviewer_org_id"),
             evidence_refs=body.get("evidence_refs") or body.get("evidence") or [],
+            evidence_kinds=body.get("evidence_kinds"),
             closeout_run_id=body.get("closeout_run_id"))
 
     def add_dispute_evidence(self, actor, params, query, body):

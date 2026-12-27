@@ -58,7 +58,17 @@ ROLE_ACTIONS = {
                   "hold_release", "escalation_record", "execution_report",
                   "closeout_run", "closeout_exception", "followup_admin",
                   "followup_assign", "followup_report", "dispute_open",
-                  "dispute_review"},
+                  "dispute_review",
+                  # PR-24..PR-28 evidence access and disclosure.
+                  "export_build", "export_verify", "retention_admin",
+                  "disclosure_review", "exit_deliver", "verifier_admin",
+                  # PR-29 availability measurement (PRD 11).
+                  "availability_admin",
+                  # PR-30 recovery: receipts, reconciliation and reopening.
+                  "recovery_admin",
+                  # PR-32 operations: dependency interruption, the roster and
+                  # the tested fallback instructions.
+                  "operations_admin"},
     "project_admin": {"project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
@@ -67,7 +77,8 @@ ROLE_ACTIONS = {
                       "checks_run", "submission_seal", "review_question",
                       "hold_report", "hold_programme", "hold_confirm", "hold_broaden",
                       "escalation_record", "execution_report", "closeout_run",
-                      "followup_assign", "followup_report", "dispute_open"},
+                      "followup_assign", "followup_report", "dispute_open",
+                      "export_build", "export_verify"},
     "contractor_preparer": {"project_create", "party_update", "search",
                             "batch_create", "batch_save", "declaration_record",
                             "lineage_split", "lineage_merge", "custody_record",
@@ -80,7 +91,8 @@ ROLE_ACTIONS = {
     "contractor_signatory": {"search", "batch_save", "signing_challenge",
                              "signing_complete", "signing_refuse",
                              "submission_seal", "decision_record",
-                             "hold_report", "execution_report", "dispute_open"},
+                             "hold_report", "execution_report", "dispute_open",
+                             "export_build", "export_verify"},
     "utility_reviewer": {"search", "assessment_run", "custody_accept",
                          "evidence_verify", "transport_receipt",
                          "checks_run", "review_assign", "review_question",
@@ -109,7 +121,12 @@ ROLE_ACTIONS = {
                                  "escalation_record", "execution_report",
                                  "closeout_run", "closeout_exception",
                                  "followup_admin", "followup_assign",
-                                 "followup_report", "dispute_open", "dispute_review"},
+                                 "followup_report", "dispute_open", "dispute_review",
+                                 "export_build", "export_verify",
+                                 "retention_admin", "disclosure_review",
+                                 "exit_deliver", "verifier_admin",
+                                 "availability_admin", "recovery_admin",
+                                 "operations_admin"},
     "records_officer": {"export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
@@ -117,7 +134,11 @@ ROLE_ACTIONS = {
                         "hold_report", "hold_confirm", "hold_release",
                         "escalation_record", "execution_report", "closeout_run",
                         "followup_admin", "followup_assign", "followup_report",
-                        "dispute_open", "dispute_review"},
+                        "dispute_open", "dispute_review",
+                        "export_build", "export_verify", "retention_admin",
+                        "disclosure_review", "exit_deliver", "verifier_admin",
+                        "availability_admin", "recovery_admin",
+                        "operations_admin"},
     "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
@@ -127,7 +148,7 @@ ROLE_ACTIONS = {
                        "execution_report"},
     "laboratory_contributor": {"evidence_record", "custody_handoff",
                                "custody_accept", "native_evidence_record"},
-    "auditor": {"search", "export_metadata"},
+    "auditor": {"search", "export_metadata", "export_verify"},
     "support": set(),
 }
 SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
@@ -137,7 +158,35 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      "policy_approve", "submission_seal", "signing_challenge",
                      "signing_complete", "signing_refuse", "decision_verify",
                      "native_evidence_verify",
-                     "hold_release", "hold_confirm", "closeout_exception"}
+                     "hold_release", "hold_confirm", "closeout_exception",
+                     # PR-24..PR-28: exports, disclosure decisions,
+                     # retention administration and exit delivery carry
+                     # personal data and residual obligations.
+                     "export_build", "retention_admin", "disclosure_review",
+                     "exit_deliver", "verifier_admin",
+                     # PR-29: a measurement window is an assurance claim, so
+                     # opening, sampling, defects and closure all need MFA.
+                     "availability_admin",
+                     # PR-30: receipts, reconciliation and reopening reliance.
+                     "recovery_admin",
+                     # PR-32: interrupting a dependency and reopening reliance
+                     # are assurance acts, so they always need MFA.
+                     "operations_admin"}
+
+# PR-30: while a restored copy has not been reconciled (or reopened), nothing
+# that would create, decide, transfer, disclose or dispose may proceed.  Reads
+# and the recovery actions themselves stay reachable — otherwise the copy could
+# be neither inspected nor reconciled.
+RECOVERY_GATE_EXEMPT = {"recovery_admin", "search", "export_metadata",
+                        "export_verify", "restricted_disclosure_access",
+                        "operations_admin"}
+
+# PR-32: while a reliance-bearing dependency check is unavailable nothing that
+# creates new reliance may proceed.  The operations actions, reads, exports and
+# recovery stay reachable: a blocked copy has to be inspectable and repairable.
+OPERATIONS_GATE_EXEMPT = {"operations_admin", "recovery_admin", "search",
+                          "export_metadata", "export_verify",
+                          "restricted_disclosure_access"}
 
 SESSION_HOURS = 12
 
@@ -526,6 +575,34 @@ def check_action(store: Store, actor: Actor, action: str, *,
     org_id = organisation_id or actor.acting_org_id
     if action in SENSITIVE_ACTIONS or (actor.roles & SENSITIVE_ROLES):
         _require_mfa(actor)
+    if action not in RECOVERY_GATE_EXEMPT:
+        # PRD 11 / PR-30: "Block current reliance until reconciled."  A copy
+        # that has been restored but not reconciled with the independent
+        # receipts may not act on new reliance.
+        from . import recovery as _recovery
+        blocked, reasons = _recovery.reliance_gate(store)
+        if blocked:
+            raise ApiError(
+                423, "RELIANCE_BLOCKED",
+                "Reliance on this copy is blocked until recovery is "
+                "reconciled and reopened.",
+                next_actions=["COMPLETE_RECOVERY_RECONCILIATION"],
+                blocking_reasons=reasons)
+    if action not in OPERATIONS_GATE_EXEMPT:
+        # PRD §11 / PR-32: an unavailable dependency check blocks new reliance
+        # and names the check, rather than answering from a copy that cannot be
+        # trusted.  Dispatch is not acknowledgement: only a closed incident
+        # (with every required alert acknowledged) reopens this gate.
+        from . import operations as _operations
+        blocked = _operations.reliance_block(store)
+        if blocked["blocked"]:
+            raise ApiError(
+                503, "DEPENDENCY_UNAVAILABLE",
+                blocked["message"],
+                next_actions=blocked["next_actions"],
+                checks=blocked["checks"],
+                blocked_by=blocked["blocked_by"],
+                incident_ids=blocked["incident_ids"])
     if org_id == actor.acting_org_id and action in _role_actions(actor):
         if project_id is None:
             return
@@ -568,3 +645,28 @@ def accessible_project_or_404(store: Store, actor: Actor, project_id) -> dict:
     if not row or not can_access_project(store, actor, row):
         raise concealed_not_found()
     return dict(row)
+
+
+def resolve_party_refs(store: Store, person_id=None, org_id=None, *,
+                       person_field="issuer_person_id",
+                       org_field="issuer_org_id"):
+    """Named parties must resolve (ADR 21/23/24): an existing
+    organisation, an active person, and active membership when both are
+    supplied.  Free-text refs remain the unstructured path."""
+    if org_id and store.q1("SELECT id FROM organisations WHERE id=?",
+                           (org_id,)) is None:
+        raise validation(f"{org_field} does not resolve to an organisation.",
+                         code="ORG_UNKNOWN", **{org_field: org_id})
+    if person_id:
+        person = store.q1("SELECT status FROM persons WHERE id=?", (person_id,))
+        if not person or person["status"] != "active":
+            raise validation(f"{person_field} does not resolve to an "
+                             "active person.", code="PERSON_UNRESOLVED",
+                             **{person_field: person_id})
+        if org_id and store.q1(
+                "SELECT id FROM memberships WHERE person_id=? "
+                "AND organisation_id=? AND status='active'",
+                (person_id, org_id)) is None:
+            raise validation(f"{person_field} is not an active member of "
+                             f"{org_field}.", code="PERSON_ORG_MISMATCH",
+                             **{person_field: person_id, org_field: org_id})

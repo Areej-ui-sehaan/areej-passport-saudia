@@ -686,7 +686,18 @@ from .schema_pr09 import CUSTODY_HANDOFF_COLUMNS, SAMPLE_COLUMNS
 from .schema_pr10 import DECISION_COLUMNS
 from .schema_pr11 import CHECK_RUN_COLUMNS
 from .schema_pr13 import SUBMISSION_COLUMNS
+from .schema_pr21 import CLOSEOUT_RUN_COLUMNS
+from .schema_pr24 import PR24_COLUMNS, PR24_SCHEMA
+from .schema_pr25 import PR25_COLUMNS, PR25_SCHEMA
+from .schema_pr29 import PR29_COLUMNS, PR29_SCHEMA
+from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
+from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
 
+SCHEMA += PR24_SCHEMA
+SCHEMA += PR25_SCHEMA
+SCHEMA += PR29_SCHEMA
+SCHEMA += PR30_SCHEMA
+SCHEMA += PR32_SCHEMA
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
 SCHEMA += PR07_SCHEMA
@@ -715,6 +726,17 @@ class Store:
         self._ensure_columns("decisions", DECISION_COLUMNS)
         self._ensure_columns("check_runs", CHECK_RUN_COLUMNS)
         self._ensure_columns("submissions", SUBMISSION_COLUMNS)
+        self._ensure_columns("closeout_runs", CLOSEOUT_RUN_COLUMNS)
+        for table, columns in PR24_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR25_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR29_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR30_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR32_COLUMNS.items():
+            self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):
         """Additive, idempotent column migration (ADR 11).  ``table`` and

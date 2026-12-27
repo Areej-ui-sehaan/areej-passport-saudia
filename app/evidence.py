@@ -33,11 +33,19 @@ DIFF_FIELDS = ("issuer", "report_id", "issue_time", "amendment_link", "method",
 
 
 # ------------------------------------------------------------------ helpers
+def _public_row(row) -> dict:
+    """Never hand raw stored bytes to an API response (PR-24 retains them
+    for export only); expose whether the original bytes exist instead."""
+    out = dict(row)
+    out["original_bytes_retained"] = out.pop("content_blob", None) is not None
+    return out
+
+
 def _evidence_or_404(store: Store, evidence_id) -> dict:
     row = store.q1("SELECT * FROM evidence_files WHERE id=?", (evidence_id,))
     if not row:
         raise concealed_not_found()
-    return dict(row)
+    return _public_row(row)
 
 
 def _require_evidence_access(store: Store, actor: Actor, ev: dict) -> dict:
@@ -139,6 +147,13 @@ def record_evidence_file(store: Store, actor: Actor, *, issuer, report_id,
                 code="SUPERSEDES_MISMATCH")
     flagged: list = []
     flagged_decisions: list = []
+    # The original bytes are retained with the record so an export can ship
+    # the originals rather than only their digests (PR-24).  Legacy rows
+    # recorded before this iteration verify as reference-only, honestly.
+    content_blob = None
+    if raw_content is not None:
+        content_blob = (bytes(raw_content) if isinstance(raw_content, (bytes, bytearray))
+                        else str(raw_content).encode("utf-8"))
     with store.tx() as conn:
         if supersedes_id:
             already = conn.execute(
@@ -187,8 +202,8 @@ def record_evidence_file(store: Store, actor: Actor, *, issuer, report_id,
             "amendment_link,method,result_text,qualifier,unit,reporting_limit,"
             "analyst_or_org,review_status,provenance,raw_digest,media_type,"
             "file_length,scan_status,immutable_version,supersedes_id,"
-            "batch_revision_id,recorded_by,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "batch_revision_id,recorded_by,created_at,content_blob) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (ev_id, str(issuer).strip(), str(report_id).strip(),
              iso_z(issued) if issued else None, amendment_link or "",
              method or "", result_text or "", qualifier or "", unit or "",
@@ -196,7 +211,7 @@ def record_evidence_file(store: Store, actor: Actor, *, issuer, report_id,
              "pending", provenance or "", digest, media_type or "",
              file_length, "quarantined", int(immutable_version),
              supersedes_id or None, batch_revision_id or None,
-             actor.person_id, now_iso()))
+             actor.person_id, now_iso(), content_blob))
         if prior and prior["review_status"] != "superseded":
             conn.execute(
                 "UPDATE evidence_files SET review_status='superseded' WHERE id=?",
@@ -251,7 +266,7 @@ def record_evidence_file(store: Store, actor: Actor, *, issuer, report_id,
 
 def get_evidence_file(store: Store, actor: Actor, evidence_id) -> dict:
     ev = _require_evidence_access(store, actor, _evidence_or_404(store, evidence_id))
-    out = dict(ev)
+    out = _public_row(ev)
     out["superseded_by"] = [dict(r) for r in store.q(
         "SELECT id, immutable_version, raw_digest FROM evidence_files "
         "WHERE supersedes_id=?", (evidence_id,))]
@@ -269,7 +284,7 @@ def list_evidence_files(store: Store, actor: Actor, batch_revision_id=None) -> l
         cases.require_batch_access(store, actor, rev["batch_id"])
         rows = store.q("SELECT * FROM evidence_files WHERE batch_revision_id=? "
                        "ORDER BY created_at, id", (batch_revision_id,))
-        return [dict(r) for r in rows]
+        return [_public_row(r) for r in rows]
     rows = store.q("SELECT * FROM evidence_files ORDER BY created_at, id")
     out = []
     for r in rows:
@@ -277,7 +292,7 @@ def list_evidence_files(store: Store, actor: Actor, batch_revision_id=None) -> l
             _require_evidence_access(store, actor, dict(r))
         except ApiError:
             continue  # invisible rows only; real faults must surface
-        out.append(dict(r))
+        out.append(_public_row(r))
     return out
 
 

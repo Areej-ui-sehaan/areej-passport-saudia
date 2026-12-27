@@ -18,6 +18,9 @@ PARTY_ROLES = [
     "owner", "account_holder", "epc_contractor", "mep_contractor", "preparer",
     "occupier", "consent_holder", "ehs_lead", "network_controller",
     "destination_operator", "statutory_issuer",
+    # PR-27/PR-28: a named disclosure reviewer and an exit custodian are
+    # parties in their own right, never implied by a billing contact.
+    "designated_reviewer", "records_custodian",
 ]
 # Roles whose absence/delegation gap blocks a positive readiness result.
 REQUIRED_PARTY_ROLES = ["owner", "consent_holder", "ehs_lead",
