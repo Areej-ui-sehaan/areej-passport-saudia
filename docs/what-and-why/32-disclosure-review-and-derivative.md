@@ -1,6 +1,6 @@
 # ADR 32 — Disclosure review and limited derivatives (PR-27)
 
-**Status:** accepted · implemented (495 tests) · **PR:** PR-27
+**Status:** accepted · implemented (535 tests) · **PR:** PR-27
 (`app/disclosure.py`, redaction path in `app/export_package.py`) ·
 **See also:** ADR 29 (derivative determinism), ADR 30 (limited-scope verdict)
 

@@ -1,6 +1,6 @@
 # ADR 33 — Exit delivery, acceptance and post-closure verification (PR-28)
 
-**Status:** accepted · implemented (495 tests) · **PR:** PR-28
+**Status:** accepted · implemented (535 tests) · **PR:** PR-28
 (`app/exit_delivery.py`) · **See also:** ADR 30 (verifier), ADR 31
 (retention), ADR 32 (disclosure)
 
