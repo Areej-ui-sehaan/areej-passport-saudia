@@ -117,7 +117,8 @@ def seed_demo(store: Store) -> dict:
           "export_build", "export_verify", "retention_admin",
           "disclosure_review", "exit_deliver", "verifier_admin"]),
         (MEERA, "utility_decision_officer",
-         ["search", "finding_record", "assessment_run", "instrument_record",
+         ["search", "finding_record", "finding_verify", "assessment_run",
+          "instrument_record",
           "checks_run", "exception_record", "review_assign", "review_question",
           "decision_record", "decision_verify", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse",
@@ -131,6 +132,7 @@ def seed_demo(store: Store) -> dict:
           "disclosure_review", "exit_deliver", "verifier_admin"]),
         (KABIR, "records_officer",
          ["search", "export_metadata", "evidence_verify", "checks_run",
+          "finding_verify",
           "decision_verify", "policy_approve", "restricted_disclosure_access",
           "native_evidence_record",
           "native_evidence_verify", "hold_report", "hold_confirm", "hold_release",
@@ -180,6 +182,35 @@ def seed_demo(store: Store) -> dict:
                                   phase="PHASE-1", point_ref="P-2",
                                   stream_category="DOMESTIC_SEWAGE", verified=True)
     officer = actor_for(MEERA)
+    # PR-34 fixture: the three kinds of support, kept apart and none of them
+    # treated as an acceptance on its own.
+    #   * a standing basis that is recorded but not verified;
+    #   * an event-specific decision for one fictional event;
+    #   * an inapplicability recorded by the reviewer but not yet verified.
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="standing_basis", obligation="destination",
+                                  issuer_ref="CETP operator (fictional)",
+                                  source_ref="Standing acceptance of a stream class "
+                                             "(fictional), not yet verified",
+                                  point_ref="P-2",
+                                  stream_category="INDUSTRIAL_COMMISSIONING",
+                                  verified=False)
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="event_decision", obligation="destination",
+                                  issuer_ref="CETP operator (fictional)",
+                                  source_ref="Event acceptance EVT-DEMO-1 (fictional)",
+                                  point_ref="P-2",
+                                  stream_category="INDUSTRIAL_COMMISSIONING",
+                                  event_ref="EVT-DEMO-1 (fictional)",
+                                  event_class="COMMISSIONING_DISCHARGE",
+                                  event_outcome="accepted", verified=True)
+    authority.record_finding(store, officer, profile_version_id=version_id,
+                             decision="verified_inapplicable", phase="PHASE-1",
+                             point_ref="P-2", stream_category="DOMESTIC_SEWAGE",
+                             basis_ref="Network obligation does not arise for the "
+                                       "domestic stream (fictional)",
+                             obligation="network")
+
     authority.record_finding(store, officer, profile_version_id=version_id,
                              decision="mismatch", instrument_id=dom["id"], phase="PHASE-1",
                              point_ref="P-2", stream_category="DOMESTIC_SEWAGE",

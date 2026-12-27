@@ -183,7 +183,12 @@ CREATE TABLE IF NOT EXISTS scope_findings (
     obligation TEXT NOT NULL DEFAULT '',
     reviewer_person_id TEXT NOT NULL,
     reviewer_grant_id TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-34: verified inapplicability needs a second officer.
+    verification_status TEXT NOT NULL DEFAULT 'recorded',
+    verified_by TEXT,
+    verified_at TEXT,
+    verification_note TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS evidence_docs (
     id TEXT PRIMARY KEY,
@@ -197,7 +202,15 @@ CREATE TABLE IF NOT EXISTS evidence_docs (
     verified INTEGER NOT NULL DEFAULT 0,
     verified_by TEXT,
     recorded_by TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-34: what the document speaks to, and the event it decides.
+    obligation TEXT NOT NULL DEFAULT '',
+    event_ref TEXT NOT NULL DEFAULT '',
+    event_class TEXT NOT NULL DEFAULT '',
+    event_outcome TEXT NOT NULL DEFAULT '',
+    valid_from TEXT,
+    valid_to TEXT,
+    verified_at TEXT
 );
 CREATE TABLE IF NOT EXISTS route_assessments (
     id TEXT PRIMARY KEY,
@@ -735,6 +748,7 @@ from .schema_pr29 import PR29_COLUMNS, PR29_SCHEMA
 from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
 from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
 from .schema_pr33 import PR33_COLUMNS
+from .schema_pr34 import PR34_COLUMNS
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
@@ -792,6 +806,8 @@ class Store:
         for table, columns in PR41_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR33_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR34_COLUMNS.items():
             self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):
