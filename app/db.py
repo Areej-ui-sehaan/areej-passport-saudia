@@ -625,6 +625,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     id TEXT PRIMARY KEY,
     revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
     submission_id TEXT,
+    -- PRD §14: a later decision references the previous one.  Nullable: the
+    -- first decision of a case references nothing.
+    supersedes_decision_id TEXT,
     intent TEXT NOT NULL CHECK (intent IN
         ('RECEIPT','REQUEST_CHANGES','REFUSAL','TREATMENT_RETEST','DIVERSION',
          'EXTERNAL_AUTHORISATION')),
@@ -720,6 +723,7 @@ from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
 from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
+from .schema_pr41 import PR41_COLUMNS
 
 SCHEMA += PR24_SCHEMA
 SCHEMA += PR25_SCHEMA
@@ -770,6 +774,8 @@ class Store:
         for table, columns in PR39_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR40_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR41_COLUMNS.items():
             self._ensure_columns(table, columns)
 
     def _ensure_columns(self, table, columns):

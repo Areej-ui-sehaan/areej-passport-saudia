@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 895 automated tests
+python3 -m unittest discover -s tests -v          # 907 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -318,7 +318,7 @@ uploaded receiver letter moves no count (`uploads_do_not_count: true`, tested by
 inserting one and requiring the counts to be unchanged)
 ([docs/pr-40.md](docs/pr-40.md), ADR 44).
 
-## §01 conformance: the withdrawal record
+## §01 / §14 conformance: the withdrawal record and the supersession chain
 
 A signed passport can now document a **withdrawal** as clearly as a refusal or an
 authorisation. `decision_withdrawals` is its own signed record: it names the
@@ -333,6 +333,18 @@ the histories. `POST /v1/decisions/{decision_id}/withdraw`,
 `GET /v1/decision-withdrawals/{id}` and
 `POST /v1/decision-withdrawals/{id}/verify` expose it; the recorder can still
 never be the issuer (ADR 45).
+
+§14's invariant — "a later decision references the previous one and carries its
+own authority" — is now a column, not an assumption:
+`decisions.supersedes_decision_id`, accepted on `POST /v1/decisions`. The
+previous decision must exist, be verified, be on the same batch and have no
+successor of its own (`SUPERSEDES_UNKNOWN`, `SUPERSEDES_NOT_VERIFIED`,
+`SUPERSEDES_OTHER_BATCH`, `ALREADY_SUPERSEDED`); the successor names its own
+issuer and reference rather than inheriting them. A superseded decision stops
+carrying the case — it leaves `applicable_authorisations` before refusals and
+authorisations are classified — while `status.decisions.superseded` reports the
+chain (`decision_id` → `superseded_by`) and both records stay readable
+([docs/section-01-conformance.md](docs/section-01-conformance.md), ADR 46).
 
 ## Repository contents
 

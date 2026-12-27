@@ -895,7 +895,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             effective_from=body.get("effective_from"),
             effective_to=body.get("effective_to"),
             conditions=body.get("conditions") or [],
-            note=body.get("note") or "")
+            note=body.get("note") or "",
+            supersedes_decision_id=body.get("supersedes_decision_id"))
         return (200 if out.get("duplicate") else 201), out
 
     def withdraw_decision_route(self, actor, params, query, body):

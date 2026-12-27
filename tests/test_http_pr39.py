@@ -290,6 +290,25 @@ class TestWithdrawalSurface(Pr39HttpFixture):
         self.assertNotEqual(single["verified_by_person"],
                             single["recorder_person_id"])
 
+    def test_a_later_decision_references_the_previous_one_over_http(self):
+        status, decision = self.call("POST", "/v1/decisions", {
+            "revision_id": self.revision_id,
+            "intent": "EXTERNAL_AUTHORISATION",
+            "issuer_org_id": ISSUER_ORG,
+            "external_ref": "EXT-H2 (fictional)",
+            "supersedes_decision_id": self.decision_id,
+        }, token=self.admin_tok)
+        self.assertEqual(status, 201, decision)
+        self.assertEqual(decision["supersedes_decision_id"], self.decision_id)
+        status, body = self.call("POST", "/v1/decisions", {
+            "revision_id": self.revision_id,
+            "intent": "RECEIPT",
+            "issuer_org_id": ISSUER_ORG,
+            "supersedes_decision_id": "DEC-DOES-NOT-EXIST",
+        }, token=self.admin_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "SUPERSEDES_UNKNOWN")
+
     def test_the_recorder_cannot_withdraw_as_the_issuer(self):
         status, body = self.withdraw(issuer_org_id=EPC_ORG)
         self.assertEqual(status, 422, body)
