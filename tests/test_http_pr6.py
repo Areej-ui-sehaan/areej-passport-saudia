@@ -17,7 +17,7 @@ class TestPr6Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-32")
+        self.assertEqual(body["release"], "pr-40")
 
     def test_unit_retention_and_window_originals_over_http(self):
         token = self.dev_token(ASHA, EPC_ORG)

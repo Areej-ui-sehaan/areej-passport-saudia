@@ -571,7 +571,7 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
                     issuer_org_id, submission_id=None, issuer_person_id=None,
                     issuer_ref="", external_ref="", point_ref="",
                     quantity_basis="", effective_from=None, effective_to=None,
-                    conditions=None, note="") -> dict:
+                    conditions=None, note="", supersedes_decision_id=None) -> dict:
     intent = (intent or "").upper()
     if intent not in DECISION_INTENTS:
         raise validation("decision intent is not recognised.",
@@ -624,6 +624,8 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
         sealed = submissions.get_submission_for_revision(store, revision_id)
         if sealed is not None:
             submission_id = sealed["id"]
+    previous = _resolve_superseded_decision(store, revision_id,
+                                            supersedes_decision_id)
     eff_from = _norm_bound(effective_from, "effective_from")
     eff_to = _norm_bound(effective_to, "effective_to", is_end=True)
     if eff_from is not None and eff_to is not None and \
@@ -660,23 +662,77 @@ def record_decision(store: Store, actor: Actor, *, revision_id, intent,
             "is_authorisation,issuer_org_id,issuer_person_id,issuer_ref,"
             "recorder_person_id,recorder_org_id,external_ref,point_ref,"
             "quantity_basis,effective_from,effective_to,conditions_json,"
-            "verification_status,reliance_status,note,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "verification_status,reliance_status,note,created_at,"
+            "supersedes_decision_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (dec_id, revision_id, submission_id or None, intent, 1 if is_auth else 0,
              str(issuer_org_id).strip(), issuer_person_id or None, issuer_ref or "",
              actor.person_id, actor.acting_org_id, external_ref or "",
              point_ref or "", quantity_basis or "",
              eff_from, eff_to,
              json.dumps(conds, sort_keys=True), "pending", reliance,
-             note or "", now_iso()))
+             note or "", now_iso(),
+             previous["id"] if previous else None))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=batch["project_id"], actor_person_id=actor.person_id,
                            action="DECISION_RECORDED", entity_type="decision",
                            entity_id=dec_id,
                            payload={"intent": intent, "is_authorisation": is_auth,
                                     "reliance_status": reliance,
-                                    "external_ref": external_ref or ""})
+                                    "external_ref": external_ref or "",
+                                    "supersedes_decision_id":
+                                        previous["id"] if previous else None})
     return get_decision(store, actor, dec_id)
+
+
+
+def _resolve_superseded_decision(store: Store, revision_id, supersedes_decision_id):
+    """PRD §14: a later decision references the previous one.
+
+    The previous decision must exist (in this project's reach — the caller has
+    already passed the batch-access check for the revision it is writing to),
+    must be verified (a pending decision is not relied on, so nothing needs
+    replacing), must belong to the same batch, and may be superseded once: a
+    second successor would leave two rows claiming to replace the same act.
+    """
+    if supersedes_decision_id is None or not str(supersedes_decision_id).strip():
+        return None
+    previous_id = str(supersedes_decision_id).strip()
+    previous = store.q1("SELECT * FROM decisions WHERE id=?", (previous_id,))
+    if previous is None:
+        raise ApiError(422, "SUPERSEDES_UNKNOWN",
+                       "The decision named as superseded does not exist.",
+                       supersedes_decision_id=previous_id,
+                       next_actions=["NAME_AN_EXISTING_DECISION"])
+    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                   (revision_id,))
+    previous_rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                            (previous["revision_id"],))
+    if previous_rev is None or rev is None or \
+            previous_rev["batch_id"] != rev["batch_id"]:
+        raise ApiError(422, "SUPERSEDES_OTHER_BATCH",
+                       "A decision can only supersede a decision on the same "
+                       "batch; a different case carries its own authority.",
+                       supersedes_decision_id=previous_id,
+                       next_actions=["NAME_A_DECISION_ON_THIS_BATCH"])
+    if str(previous["verification_status"]) != "verified":
+        raise ApiError(409, "SUPERSEDES_NOT_VERIFIED",
+                       "Only a verified decision can be superseded; an "
+                       "unverified decision is not relied on yet.",
+                       supersedes_decision_id=previous_id,
+                       verification_status=previous["verification_status"],
+                       next_actions=["VERIFY_THEN_SUPERSEDE"])
+    successor = store.q1(
+        "SELECT id FROM decisions WHERE supersedes_decision_id=?",
+        (previous_id,))
+    if successor is not None:
+        raise ApiError(409, "ALREADY_SUPERSEDED",
+                       "That decision already has a successor; name the latest "
+                       "decision in the chain instead.",
+                       supersedes_decision_id=previous_id,
+                       successor_decision_id=successor["id"],
+                       next_actions=["NAME_THE_LATEST_DECISION"])
+    return previous
 
 
 def verify_decision(store: Store, actor: Actor, decision_id, *,
@@ -766,3 +822,155 @@ def list_decisions(store: Store, actor: Actor, revision_id) -> list:
         "SELECT id FROM decisions WHERE revision_id=? "
         "ORDER BY created_at, rowid",
         (revision_id,))]
+
+
+# ------------------------------------------------------- PRD §01/§14 --
+# "A signed passport can document a refusal, a withdrawal or an unresolved
+# disagreement just as clearly as an authorisation" (§01), and "a later
+# decision references the previous one and carries its own authority" (§14).
+# A withdrawal is thereby its own signed record: it names the decision it
+# withdraws, it is issued by the authority that issued that decision, and it is
+# verified independently before it changes anything — exactly like the decision
+# it withdraws.
+def withdraw_decision(store: Store, actor: Actor, decision_id, *,
+                      withdrawal_ref, issuer_org_id, issuer_person_id=None,
+                      reason="", effective_from=None) -> dict:
+    """Record the issuer's withdrawal of an earlier authorisation."""
+    dec = _decision_or_404(store, decision_id)
+    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                   (dec["revision_id"],))
+    batch = cases.require_batch_access(store, actor, rev["batch_id"])
+    auth.check_action(store, actor, "decision_record",
+                      project_id=batch["project_id"])
+    if not dec["is_authorisation"]:
+        raise ApiError(422, "ONLY_AUTHORISATION_CAN_BE_WITHDRAWN",
+                       "Only an authorisation can be withdrawn; a refusal or a "
+                       "diversion already says what it says.",
+                       decision_id=decision_id, intent=dec["intent"])
+    if dec["verification_status"] != "verified":
+        raise ApiError(409, "DECISION_NOT_VERIFIED",
+                       "An unverified decision is not relied on, so there is "
+                       "nothing to withdraw yet.",
+                       verification_status=dec["verification_status"],
+                       next_actions=["VERIFY_THE_DECISION_FIRST"])
+    ref = str(withdrawal_ref or "").strip()
+    if not ref:
+        raise missing_basis("withdrawal_ref")
+    issuer = str(issuer_org_id or "").strip()
+    if not issuer:
+        raise missing_basis("issuer_org_id")
+    if issuer == actor.acting_org_id or \
+            (issuer_person_id and issuer_person_id == actor.person_id):
+        raise ApiError(422, "RECORDER_CANNOT_BE_ISSUER",
+                       "The recorder cannot become the issuer of a withdrawal; "
+                       "the withdrawal must carry the decision issuer's own act.",
+                       next_actions=["NAME_EXTERNAL_ISSUER"])
+    if issuer != dec["issuer_org_id"] and \
+            not (issuer_person_id and issuer_person_id == dec["issuer_person_id"]):
+        raise ApiError(422, "ISSUER_MISMATCH",
+                       "A withdrawal carries the authority that issued the "
+                       "decision; name that issuer.",
+                       decision_issuer_org_id=dec["issuer_org_id"],
+                       supplied_issuer_org_id=issuer,
+                       next_actions=["NAME_THE_DECISION_ISSUER"])
+    if store.q1("SELECT id FROM organisations WHERE id=?", (issuer,)) is None:
+        raise validation("issuer_org_id does not resolve to an organisation.",
+                         code="ISSUER_ORG_UNKNOWN", issuer_org_id=issuer)
+    if store.q1("SELECT id FROM decision_withdrawals WHERE decision_id=?",
+                (decision_id,)):
+        raise ApiError(409, "ALREADY_WITHDRAWN",
+                       "That decision already carries a withdrawal on record.",
+                       decision_id=decision_id)
+    effective = _norm_bound(effective_from, "effective_from")
+    withdrawal_id = new_id("WDW")
+    with store.tx() as conn:
+        conn.execute(
+            "INSERT INTO decision_withdrawals(id,decision_id,revision_id,"
+            "issuer_org_id,issuer_person_id,recorder_person_id,"
+            "recorder_org_id,withdrawal_ref,reason,effective_from,"
+            "verification_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,"
+            "'pending',?)",
+            (withdrawal_id, decision_id, dec["revision_id"], issuer,
+             issuer_person_id, actor.person_id, actor.acting_org_id, ref,
+             str(reason or "").strip(), effective, now_iso()))
+        store.append_event(
+            conn, organisation_id=actor.acting_org_id,
+            project_id=batch["project_id"], actor_person_id=actor.person_id,
+            action="DECISION_WITHDRAWN", entity_type="decision_withdrawal",
+            entity_id=withdrawal_id,
+            payload={"decision_id": decision_id,
+                     "revision_id": dec["revision_id"],
+                     "issuer_org_id": issuer, "withdrawal_ref": ref,
+                     "effective_from": effective})
+    return get_withdrawal(store, actor, withdrawal_id)
+
+
+def _withdrawal_or_404(store: Store, withdrawal_id) -> dict:
+    row = store.q1("SELECT * FROM decision_withdrawals WHERE id=?",
+                   (withdrawal_id,))
+    if row is None:
+        raise concealed_not_found()
+    return dict(row)
+
+
+def get_withdrawal(store: Store, actor: Actor, withdrawal_id) -> dict:
+    row = _withdrawal_or_404(store, withdrawal_id)
+    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                   (row["revision_id"],))
+    cases.require_batch_access(store, actor, rev["batch_id"])
+    return row
+
+
+def verify_withdrawal(store: Store, actor: Actor, withdrawal_id, *,
+                      outcome="verified") -> dict:
+    """An independent officer verifies the issuer's withdrawal."""
+    row = _withdrawal_or_404(store, withdrawal_id)
+    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                   (row["revision_id"],))
+    batch = cases.require_batch_access(store, actor, rev["batch_id"])
+    auth.check_action(store, actor, "decision_verify",
+                      project_id=batch["project_id"])
+    status = str(outcome or "").strip().lower()
+    if status not in {"verified", "rejected"}:
+        raise validation("outcome must be verified or rejected.",
+                         allowed=["rejected", "verified"])
+    if row["verification_status"] != "pending":
+        raise ApiError(409, "WITHDRAWAL_ALREADY_DECIDED",
+                       "That withdrawal has already been verified or rejected.",
+                       verification_status=row["verification_status"])
+    if actor.person_id == row["recorder_person_id"]:
+        raise ApiError(403, "VERIFIER_MUST_DIFFER",
+                       "The recorder cannot verify their own recorded "
+                       "withdrawal; an independent officer must verify it.",
+                       next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    if row["issuer_person_id"] and actor.person_id == row["issuer_person_id"]:
+        raise ApiError(403, "VERIFIER_IS_ISSUER",
+                       "The issuer of a withdrawal cannot verify it.",
+                       next_actions=["ASK_INDEPENDENT_VERIFIER"])
+    with store.tx() as conn:
+        conn.execute(
+            "UPDATE decision_withdrawals SET verification_status=?, "
+            "verified_by_person=?, verified_at=? WHERE id=?",
+            (status, actor.person_id, now_iso(), withdrawal_id))
+        conn.execute(
+            "UPDATE decisions SET reliance_status=? WHERE id=?",
+            ("withdrawn" if status == "verified" else "recorded_only",
+             row["decision_id"]))
+        store.append_event(
+            conn, organisation_id=actor.acting_org_id,
+            project_id=batch["project_id"], actor_person_id=actor.person_id,
+            action="DECISION_WITHDRAWAL_VERIFIED" if status == "verified"
+            else "DECISION_WITHDRAWAL_REJECTED",
+            entity_type="decision_withdrawal", entity_id=withdrawal_id,
+            payload={"decision_id": row["decision_id"], "outcome": status})
+    return get_withdrawal(store, actor, withdrawal_id)
+
+
+def list_withdrawals(store: Store, actor: Actor, decision_id) -> list:
+    dec = _decision_or_404(store, decision_id)
+    rev = store.q1("SELECT * FROM batch_revisions WHERE id=?",
+                   (dec["revision_id"],))
+    cases.require_batch_access(store, actor, rev["batch_id"])
+    return [dict(row) for row in store.q(
+        "SELECT * FROM decision_withdrawals WHERE decision_id=? "
+        "ORDER BY created_at, rowid", (decision_id,))]

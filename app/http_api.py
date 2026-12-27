@@ -32,6 +32,8 @@ from .http_pr25 import Pr25Handlers
 from .http_pr29 import Pr29Handlers
 from .http_pr30 import Pr30Handlers
 from .http_pr32 import Pr32Handlers
+from .http_pr39 import Pr39Handlers
+from .http_pr40 import Pr40Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -44,7 +46,8 @@ def dev_mode_enabled() -> bool:
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
-             Pr29Handlers, Pr30Handlers, Pr32Handlers):
+             Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
+             Pr40Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -264,6 +267,17 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/revisions/{revision_id}/decisions",
             lambda a, p, q, b: (200, {"items": signing.list_decisions(self.store, a, p["revision_id"])}))
         r("POST", "/v1/decisions/{decision_id}/verify", self.verify_decision)
+        # PRD §01/§14: a withdrawal is its own signed record, verified like the
+        # decision it withdraws.
+        r("POST", "/v1/decisions/{decision_id}/withdraw",
+          self.withdraw_decision_route)
+        r("GET", "/v1/decisions/{decision_id}/withdrawals",
+          self.list_decision_withdrawals)
+        r("GET", "/v1/decision-withdrawals/{withdrawal_id}",
+          lambda a, p, q, b: (200, signing.get_withdrawal(
+              self.store, a, p["withdrawal_id"])))
+        r("POST", "/v1/decision-withdrawals/{withdrawal_id}/verify",
+          self.verify_decision_withdrawal)
         # PR-38 native signed evidence + section 63 support inventory
         r("POST", "/v1/signed-artefacts", self.register_artefact)
         r("GET", "/v1/signed-artefacts/{artefact_id}",
@@ -331,6 +345,28 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # core paths this server serves.  It reads markup, never case data.
         r("GET", "/v1/accessibility/audit",
           lambda a, p, q, b: (200, accessibility.audit_pages()))
+        # PR-39 incident clocks (PRD 11 / A20): two separated clocks, the log
+        # retention that applies and the DPDP commencement record.  The clock
+        # view is registered before the id route so it is not read as an id.
+        r("GET", "/v1/incidents/clocks", self.incident_clocks)
+        r("GET", "/v1/incidents", self.list_incidents)
+        r("POST", "/v1/incidents", self.raise_incident)
+        r("GET", "/v1/incidents/{incident_id}", self.get_incident)
+        r("POST", "/v1/incidents/{incident_id}/notify", self.notify_incident)
+        r("POST", "/v1/incidents/{incident_id}/close", self.close_incident)
+        r("GET", "/v1/retention/log-obligations", self.list_log_obligations)
+        r("POST", "/v1/retention/log-obligations", self.declare_log_obligation)
+        r("GET", "/v1/data-protection/provisions", self.list_provisions)
+        r("POST", "/v1/data-protection/provisions", self.declare_provision)
+        r("GET", "/v1/data-protection/minimisation", self.minimisation)
+        # PR-40 field comprehension (PRD 11 / A21): the receipt in the reader's
+        # language, the offline rendering, official channels and participation.
+        r("GET", "/v1/field/locales", self.field_locales)
+        r("GET", "/v1/field/receipts/{batch_id}", self.field_receipt)
+        r("GET", "/v1/field/channels", self.list_field_channels)
+        r("POST", "/v1/field/channels", self.declare_field_channel)
+        r("GET", "/v1/projects/{project_id}/participation",
+          self.project_participation)
         # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
         # roster, tested fallbacks and the alarm that blocks new reliance.
         r("GET", "/v1/operations/checks", self.operations_checks)
@@ -496,7 +532,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-32", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-40", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -859,8 +895,27 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             effective_from=body.get("effective_from"),
             effective_to=body.get("effective_to"),
             conditions=body.get("conditions") or [],
-            note=body.get("note") or "")
+            note=body.get("note") or "",
+            supersedes_decision_id=body.get("supersedes_decision_id"))
         return (200 if out.get("duplicate") else 201), out
+
+    def withdraw_decision_route(self, actor, params, query, body):
+        return 201, signing.withdraw_decision(
+            self.store, actor, params["decision_id"],
+            withdrawal_ref=body.get("withdrawal_ref") or "",
+            issuer_org_id=body.get("issuer_org_id"),
+            issuer_person_id=body.get("issuer_person_id"),
+            reason=body.get("reason") or "",
+            effective_from=body.get("effective_from"))
+
+    def verify_decision_withdrawal(self, actor, params, query, body):
+        return 200, signing.verify_withdrawal(
+            self.store, actor, params["withdrawal_id"],
+            outcome=body.get("outcome") or "verified")
+
+    def list_decision_withdrawals(self, actor, params, query, body):
+        return 200, {"items": signing.list_withdrawals(
+            self.store, actor, params["decision_id"])}
 
     def verify_decision(self, actor, params, query, body):
         return 200, signing.verify_decision(self.store, actor, params["decision_id"], conditions=body.get("conditions"))
