@@ -6,10 +6,11 @@ represented as accepting commissioning water.
 """
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 
 from . import (actuals, auth, authority, cases, closeout, followups, holds, native_evidence,
-               policies, projects, signing, transport)
+               operations, policies, projects, signing, transport)
 from .db import Store
 from .util import new_id, now_dt, now_iso
 
@@ -336,7 +337,103 @@ def seed_demo(store: Store) -> dict:
     followups.assign_followup(
         store, officer, batch_id=batch["id"], definition_id=demo_definition["id"],
         revision_id=seed_rev, assignee_person_id=ROHAN, assignee_org_id=UTIL_ORG)
+    _seed_operations(store)
     return _summary(store)
+
+
+#: The fictional staffed roster (PR-32).  Every reference is invented; the
+#: windows are 24x7 so the fixture works at any hour, and each contact carries
+#: the test record that makes "staffed" mean something.
+DEMO_ROSTER = [
+    ("duty_engineer", "Duty engineer shift line (fictional)", None, EPC_ORG,
+     "phone", "+91-22-0000-0100 (fictional)", "00:00", "23:59"),
+    ("utility_owner", "Meera, utility decision officer (fictional)", MEERA, UTIL_ORG,
+     "phone", "+91-22-0000-0200 (fictional)", "00:00", "23:59"),
+    ("records_lead", "Kabir, utility records officer (fictional)", KABIR, UTIL_ORG,
+     "phone", "+91-22-0000-0300 (fictional)", "00:00", "23:59"),
+    ("delivery_operator", "Utility duty desk portal (fictional)", ROHAN, UTIL_ORG,
+     "portal", "PORTAL-DUTY-DESK-1 (fictional)", "00:00", "23:59"),
+    ("security_lead", "Farah, EPC administrator (fictional)", FARAH, EPC_ORG,
+     "phone", "+91-22-0000-0400 (fictional)", "00:00", "23:59"),
+]
+
+DEMO_FALLBACKS = {
+    "database": ("Work from the isolated restored copy; do not answer current "
+                 "status until the head comparison passes.",
+                 "Recovery runbook section 2 (fictional)"),
+    "current_status": ("Show no current authority; tell callers the status check "
+                       "is unavailable and name the covering hold.",
+                       "Status outage card SC-1 (fictional)"),
+    "receipt_journal": ("Write receipts to the secondary journal path and record "
+                        "the path in the incident.",
+                        "Receipt journal runbook RJ-2 (fictional)"),
+    "sequence_witness": ("Freeze reliance and full-verification claims; preserve "
+                         "originals and independent copies.",
+                         "Archive gap procedure AG-1 (fictional)"),
+    "notification_delivery": ("Use the staffed backup contact path by telephone "
+                              "and log each attempt.",
+                              "Escalation card ESC-3 (fictional)"),
+    "task_queue": ("Replay parked work with the original message identifiers.",
+                   "Queue replay guide QR-4 (fictional)"),
+    "export_assembler": ("Reassemble from the sealed packet; do not hand-edit a "
+                         "package.", "Export reassembly card EX-2 (fictional)"),
+    "signer_provider": ("Use the offline signing ceremony with the pinned verifier "
+                        "kit.", "Offline signing card SG-1 (fictional)"),
+    "grant_expiry": ("Revoke the expired grant and reissue only with a fresh "
+                     "delegation reference.", "Grant hygiene card GR-2 (fictional)"),
+    "escalation_roster": ("Staff the roster from the on-call rota before accepting "
+                          "live dependence.",
+                          "On-call rota procedure OR-1 (fictional)"),
+}
+
+
+def _seed_operations(store: Store) -> None:
+    """Roster and fallbacks, inserted directly so seeding stays side-effect free."""
+    if store.q1("SELECT id FROM operations_contacts LIMIT 1"):
+        return
+    now = now_iso()
+    expiry = (now_dt() + timedelta(days=180)).isoformat().replace("+00:00", "Z")
+    record = {
+        "release": "pr-32", "fixture": "staffed escalation contact (fictional)",
+        "performer": "Operations owner (fictional)",
+        "performed_at": now,
+        "expected": "The staffed number answers and names the duty engineer.",
+        "observed": "Answered on the second ring; duty engineer named.",
+        "evidence_ref": "Call log DEMO-CALL-1 (fictional)",
+        "approver": "Operations owner (fictional)", "outcome": "PASSED",
+        "note": "Fictional fixture attestation; not a real call.",
+    }
+    with store.tx() as conn:
+        for group_key, display, person_id, org_id, channel, ref, start, end in DEMO_ROSTER:
+            conn.execute(
+                "INSERT INTO operations_contacts(id,group_key,display_name,"
+                "person_id,organisation_id,channel,contact_ref,staffed_from,"
+                "staffed_to,days_json,time_zone,status,attested_at,"
+                "attested_by_person,attestation_ref,test_record_json,"
+                "created_at,updated_at)"
+                " VALUES(?,?,?,?,?,?,?,?,?, '[]', 'Asia/Kolkata', 'active', ?,?,?,?,?,?)",
+                (new_id("CON"), group_key, display, person_id, org_id, channel,
+                 ref, start, end, now, FARAH,
+                 "Call log DEMO-CALL-1 (fictional)",
+                 json.dumps(record, sort_keys=True), now, now))
+        drill = {
+            "release": "pr-32", "fixture": "tested fallback instruction (fictional)",
+            "performer": "Operations owner (fictional)", "performed_at": now,
+            "expected": "The instruction can be followed and reaches a decision.",
+            "observed": "Followed end to end; the decision point was reached.",
+            "evidence_ref": "Drill note DEMO-DRILL-1 (fictional)",
+            "approver": "Operations owner (fictional)", "outcome": "PASSED",
+            "note": "Fictional fixture drill; not a real rehearsal.",
+        }
+        for key, (instruction, ref) in DEMO_FALLBACKS.items():
+            conn.execute(
+                "INSERT INTO operations_fallbacks(dependency_key,instruction,"
+                "instruction_ref,owner_group,tested_at,tested_by_person,"
+                "test_record_json,outcome,expires_at,updated_at)"
+                " VALUES(?,?,?,?,?,?,?, 'PASSED', ?,?)",
+                (key, instruction, ref,
+                 operations.CHECK_INDEX[key]["owner_group"],
+                 now, FARAH, json.dumps(drill, sort_keys=True), expiry, now))
 
 
 def _summary(store: Store) -> dict:

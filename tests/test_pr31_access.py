@@ -518,7 +518,7 @@ class TestServedSurfaceWiring(unittest.TestCase):
         self.assertIn("ui.PAGES", text)
         self.assertIn("ui.render_index()", text)
         self.assertIn("/v1/accessibility/audit", text)
-        self.assertIn('"release": "pr-31"', text)
+        self.assertIn('"release": "pr-32"', text)
 
     def test_the_conformance_report_is_json_serialisable(self):
         import json

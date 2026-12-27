@@ -39,6 +39,7 @@ CORE_PATHS = [
     ("/app/stop-report", "Stop report"),
     ("/app/export", "Export"),
     ("/app/signing-review", "Review before signing"),
+    ("/app/operations", "Operations"),
     ("/app/audit", "Conformance report"),
 ]
 
@@ -916,10 +917,357 @@ announce({report["summary"]!r} + " Result: " +
                 current="/app/audit", body=body, script=script)
 
 
+
+def render_operations_page() -> str:
+    body = """
+<section aria-labelledby="reliance-h">
+  <h2 id="reliance-h">Reliance right now</h2>
+  <p id="reliance-state"><span class="status status--review"><span aria-hidden="true">▲</span> CHECKING</span>
+  the dependency checks have not answered yet.</p>
+  <p id="reliance-summary" class="muted">Nothing is blocked until a check
+  reports itself unavailable.</p>
+</section>
+
+<section aria-labelledby="states-h">
+  <h2 id="states-h">How states are shown</h2>
+  <p>
+    <span class="status status--ok"><span aria-hidden="true">●</span> OK — the check answered</span>
+    <span class="status status--review"><span aria-hidden="true">▲</span> DEGRADED — a person must look</span>
+    <span class="status status--held"><span aria-hidden="true">■</span> UNAVAILABLE — reliance is blocked</span>
+  </p>
+  <p class="muted">Every state carries a symbol, a word and a bordered shape, so
+  it survives greyscale, colour-vision deficiency and a screen reader.</p>
+</section>
+
+<section aria-labelledby="checks-h">
+  <h2 id="checks-h">Dependency checks</h2>
+  <p class="muted" id="checks-help">A check that cannot answer is reported
+  unavailable; it is never assumed healthy. Reliance-bearing checks block new
+  reliance while they are unavailable.</p>
+  <table aria-describedby="checks-help">
+    <caption>What is being checked, who owns it and its tested fallback</caption>
+    <thead><tr><th scope="col">Check</th><th scope="col">Owning group</th>
+      <th scope="col">State</th><th scope="col">Detail</th>
+      <th scope="col">Tested fallback</th></tr></thead>
+    <tbody id="checks-body">
+      <tr><td colspan="5">Loading the dependency checks…</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="signals-h">
+  <h2 id="signals-h">Signals</h2>
+  <h3 id="queue-h">Queue age</h3>
+  <dl class="summary" aria-describedby="queue-h" id="queue-summary">
+    <dt>Oldest task</dt><dd id="queue-oldest">Not loaded yet</dd>
+    <dt>Threshold</dt><dd id="queue-threshold">Five minutes per normal task</dd>
+    <dt>Breaches</dt><dd id="queue-breaches">Not loaded yet</dd>
+  </dl>
+  <h3 id="archive-h">Archive gaps</h3>
+  <dl class="summary" aria-describedby="archive-h" id="archive-summary">
+    <dt>Witnessed sequence</dt><dd id="archive-witnessed">Not loaded yet</dd>
+    <dt>This copy</dt><dd id="archive-local">Not loaded yet</dd>
+    <dt>Missing</dt><dd id="archive-missing">Not loaded yet</dd>
+  </dl>
+  <h3 id="grants-h">Expired grants</h3>
+  <dl class="summary" aria-describedby="grants-h" id="grants-summary">
+    <dt>Unrevoked and expired</dt><dd id="grants-expired">Not loaded yet</dd>
+    <dt>Past the grace window</dt><dd id="grants-grace">Not loaded yet</dd>
+    <dt>Expired invitations</dt><dd id="grants-invitations">Not loaded yet</dd>
+  </dl>
+  <h3 id="deliveries-h">Delivery failures</h3>
+  <dl class="summary" aria-describedby="deliveries-h" id="deliveries-summary">
+    <dt>Failed notices</dt><dd id="deliveries-failed">Not loaded yet</dd>
+    <dt>Failed attempts</dt><dd id="deliveries-attempts">Not loaded yet</dd>
+    <dt>Overdue acknowledgements</dt><dd id="deliveries-overdue">Not loaded yet</dd>
+  </dl>
+</section>
+
+<section aria-labelledby="roster-h">
+  <h2 id="roster-h">Staffed escalation contacts</h2>
+  <p class="muted" id="roster-help">A group is covered only when a contact's
+  staffed window covers this moment; a contact counts only after its test
+  record is on file.</p>
+  <table aria-describedby="roster-help">
+    <caption>Groups, their staffed contacts and the last attestation</caption>
+    <thead><tr><th scope="col">Group</th><th scope="col">Contact</th>
+      <th scope="col">Channel</th><th scope="col">Contact reference</th>
+      <th scope="col">Staffed window</th><th scope="col">State</th></tr></thead>
+    <tbody id="roster-body">
+      <tr><td colspan="6">Loading the roster…</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="fallbacks-h">
+  <h2 id="fallbacks-h">Tested fallback instructions</h2>
+  <table>
+    <caption>One instruction per dependency, with the date it was last tested</caption>
+    <thead><tr><th scope="col">Check</th><th scope="col">Instruction</th>
+      <th scope="col">Reference</th><th scope="col">Last tested</th>
+      <th scope="col">State</th></tr></thead>
+    <tbody id="fallbacks-body">
+      <tr><td colspan="5">Loading the fallback instructions…</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section aria-labelledby="incidents-h">
+  <h2 id="incidents-h">Open incidents and alerts</h2>
+  <p class="muted" id="incidents-help">Dispatch is not acknowledgement: an
+  incident reopens reliance only when every required recipient has acknowledged
+  the alarm through a direct channel.</p>
+  <ul id="incidents-list" aria-describedby="incidents-help">
+    <li>No incident has been loaded yet.</li>
+  </ul>
+  <h3 id="alerts-h">Outstanding alerts</h3>
+  <ul id="alerts-list" aria-describedby="alerts-h">
+    <li>No alert has been loaded yet.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="interrupt-h">
+  <h2 id="interrupt-h">Interrupt a dependency</h2>
+  <form id="interrupt-form" aria-describedby="interrupt-help">
+    <p id="interrupt-help" class="hint">Recording an interruption alerts the
+    staffed groups in the same transaction and blocks new reliance while the
+    check is unavailable. Closing the incident is a separate, evidenced act.</p>
+
+    <label for="dependency">Dependency
+      <span class="hint">The check that is unavailable.</span>
+    </label>
+    <select id="dependency" name="dependency" required aria-required="true"
+            aria-describedby="interrupt-help">
+      <option value="">Choose a dependency</option>
+    </select>
+
+    <fieldset>
+      <legend>Severity</legend>
+      <p class="hint" id="severity-help">Severity decides who is expected to
+      act, not how loud the alarm is.</p>
+      <label for="severity-1"><input type="radio" id="severity-1"
+        name="severity" value="1" checked aria-describedby="severity-help">
+        S1 — a core workflow is blocked with a safe fallback</label>
+      <label for="severity-0"><input type="radio" id="severity-0"
+        name="severity" value="0" aria-describedby="severity-help">
+        S0 — false authority, a lost stop or exposed records</label>
+      <label for="severity-2"><input type="radio" id="severity-2"
+        name="severity" value="2" aria-describedby="severity-help">
+        S2 — degraded, an owner and a workaround are enough</label>
+    </fieldset>
+
+    <label for="interrupt-summary">What is unavailable
+      <span class="hint" id="summary-help">Plain words, shown on the alert and
+      in the audit record.</span>
+    </label>
+    <textarea id="interrupt-summary" name="summary" required
+              aria-required="true" aria-describedby="summary-help"></textarea>
+
+    <label for="fallback-note">What is being done instead
+      <span class="hint" id="fallback-note-help">Required only when the
+      dependency has no tested fallback; otherwise the tested instruction is
+      used.</span>
+    </label>
+    <input id="fallback-note" name="fallback_note" autocomplete="off"
+           aria-describedby="fallback-note-help">
+
+    <fieldset>
+      <legend>Review before alerting</legend>
+      <dl class="summary" id="interrupt-review">
+        <dt>Dependency</dt><dd id="review-dependency">Not chosen yet</dd>
+        <dt>Severity</dt><dd id="review-severity">S1</dd>
+        <dt>Groups alerted</dt><dd id="review-groups">Not loaded yet</dd>
+        <dt>Tested fallback</dt><dd id="review-fallback">Not loaded yet</dd>
+      </dl>
+      <label for="interrupt-confirm">
+        <input type="checkbox" id="interrupt-confirm" name="confirm" required
+               aria-required="true" aria-describedby="interrupt-help">
+        I have read the review and I am raising this alarm.
+      </label>
+    </fieldset>
+
+    <div class="row">
+      <button id="interrupt-submit" type="submit" disabled
+              aria-describedby="interrupt-help">Interrupt the dependency</button>
+    </div>
+  </form>
+</section>
+""" + _status_region("Operations view not loaded yet.") + _session_panel()
+    script = """
+let registry = [];
+
+function stateBadge(state) {
+  const kind = state === "OK" ? "ok" : state === "UNAVAILABLE" ? "held" : "review";
+  const symbol = state === "OK" ? "●" : state === "UNAVAILABLE" ? "■" : "▲";
+  return '<span class="status status--' + kind + '"><span aria-hidden="true">' +
+    symbol + "</span> " + esc(state) + "</span>";
+}
+
+function cell(text) { return "<td>" + esc(text) + "</td>"; }
+
+function renderChecks(snapshot) {
+  const body = $("#checks-body");
+  body.innerHTML = snapshot.checks.map((check) =>
+    '<tr><th scope="row">' + esc(check.label) + "</th>" +
+    cell(check.owner_group_label) + "<td>" + stateBadge(check.state) + "</td>" +
+    cell(check.detail) + cell(check.fallback_state === "CURRENT"
+      ? "Tested: " + check.fallback.instruction_ref
+      : check.fallback_state.toLowerCase()) + "</tr>").join("");
+  const reliance = snapshot.reliance;
+  const blocked = reliance.blocked_by.map((item) => item.label).join(", ");
+  $("#reliance-state").innerHTML = blocked
+    ? stateBadge("UNAVAILABLE") + " new reliance is blocked by " + esc(blocked) + "."
+    : stateBadge("OK") + " every reliance-bearing check answered; new reliance may proceed.";
+  $("#reliance-summary").textContent = reliance.message;
+  const q = snapshot.signals.queue;
+  $("#queue-oldest").textContent = q.oldest_seconds + "s (threshold " +
+    q.threshold_seconds + "s)";
+  $("#queue-breaches").textContent = q.breaches
+    ? q.breaches + " queue(s) past the threshold" : "none";
+  const a = snapshot.signals.archive;
+  $("#archive-witnessed").textContent = a.witnessed_head;
+  $("#archive-local").textContent = a.local_head;
+  $("#archive-missing").textContent = a.missing_sequences
+    ? a.missing_sequences + " committed record(s) missing — " + a.detail
+    : "none — " + a.detail;
+  const g = snapshot.signals.grants;
+  $("#grants-expired").textContent = g.expired;
+  $("#grants-grace").textContent = g.expired_past_grace;
+  $("#grants-invitations").textContent = g.expired_invitations;
+  const d = snapshot.signals.deliveries;
+  $("#deliveries-failed").textContent = d.failed_notices;
+  $("#deliveries-attempts").textContent = d.failed_attempts;
+  $("#deliveries-overdue").textContent = d.overdue_acknowledgements +
+    " (after " + d.ack_overdue_minutes + " minutes)";
+  const people = snapshot.contacts.people || [];
+  const rows = people.map((person) =>
+    '<tr><th scope="row">' + esc(person.group_label) + "</th>" +
+    cell(person.display_name) + cell(person.channel) +
+    cell(person.contact_ref) +
+    cell(person.staffed_window + (person.staffed_now
+      ? " (staffed now)" : " (outside the window)")) +
+    "<td>" + stateBadge(person.attested ? "OK" : "DEGRADED") + "</td></tr>");
+  const coveredGroups = new Set(people.filter((person) => person.staffed_now)
+    .map((person) => person.group_key));
+  snapshot.contacts.groups.forEach((group) => {
+    if (coveredGroups.has(group.group_key)) return;
+    rows.push('<tr><th scope="row">' + esc(group.group_label) + "</th>" +
+      cell(group.active ? "Registered but outside the staffed window"
+                        : "No contact registered") +
+      cell("—") + cell("—") + cell("—") +
+      "<td>" + stateBadge("UNAVAILABLE") + "</td></tr>");
+  });
+  $("#roster-body").innerHTML = rows.join("");
+  $("#fallbacks-body").innerHTML = snapshot.fallbacks.map((fallback) =>
+    '<tr><th scope="row">' + esc(fallback.dependency_key) + "</th>" +
+    cell(fallback.instruction || "No instruction declared") +
+    cell(fallback.instruction_ref || "—") +
+    cell(fallback.tested_at || "never tested") +
+    "<td>" + stateBadge(fallback.state === "CURRENT" ? "OK" : "DEGRADED") +
+    "</td></tr>").join("");
+  $("#incidents-list").innerHTML = snapshot.incidents.length
+    ? snapshot.incidents.map((incident) =>
+        "<li>" + stateBadge(incident.severity === 0 ? "UNAVAILABLE" : "DEGRADED") +
+        " " + esc(incident.incident_id) + " — " + esc(incident.dependency_key) +
+        ": " + esc(incident.summary) + " (" + esc(incident.alert_state) + ", " +
+        incident.acknowledged_alerts + " of " + incident.required_alerts +
+        " required alerts acknowledged)</li>").join("")
+    : "<li>No open incident.</li>";
+  const alerts = snapshot.incidents.flatMap((incident) => incident.alerts);
+  $("#alerts-list").innerHTML = alerts.length
+    ? alerts.map((alert) => "<li>" + esc(alert.alert_id) + " — " +
+        esc(alert.group_label) + " via " + esc(alert.channel) + " " +
+        esc(alert.contact_ref) + " (" + esc(alert.status) + ")</li>").join("")
+    : "<li>No outstanding alert.</li>";
+}
+
+async function loadOperations() {
+  if (!token) return;
+  const snapshot = await api("/v1/operations/checks");
+  renderChecks(snapshot);
+  announce(snapshot.summary, {word: snapshot.reliance.blocked ? "BLOCKED" : "OPERATIONS",
+                              kind: snapshot.reliance.blocked ? "held" : "ok"});
+  return snapshot;
+}
+
+async function loadRegistry() {
+  const data = await api("/v1/operations/dependencies");
+  registry = data.checks;
+  $("#dependency").innerHTML = '<option value="">Choose a dependency</option>' +
+    registry.map((check) => '<option value="' + esc(check.key) + '">' +
+      esc(check.label) + " — " + esc(check.owner_group_label) + "</option>").join("");
+  refreshInterruptReview();
+}
+
+function chosenCheck() {
+  return registry.find((check) => check.key === $("#dependency").value) || null;
+}
+
+function refreshInterruptReview() {
+  const check = chosenCheck();
+  $("#review-dependency").textContent = check ? check.label : "Not chosen yet";
+  const severity = document.querySelector('input[name="severity"]:checked');
+  $("#review-severity").textContent = severity ? "S" + severity.value : "S1";
+  $("#review-groups").textContent = check
+    ? check.owner_group_label + ", escalating to " + check.escalation_group_label
+    : "Not loaded yet";
+  $("#review-fallback").textContent = check ? check.fallback_ref : "Not loaded yet";
+  $("#interrupt-submit").disabled = !$("#interrupt-confirm").checked;
+}
+
+["#dependency", "#fallback-note"].forEach((selector) => {
+  const field = $(selector);
+  if (field) field.addEventListener("input", refreshInterruptReview);
+});
+document.querySelectorAll('input[name="severity"]').forEach((field) =>
+  field.addEventListener("change", refreshInterruptReview));
+$("#interrupt-confirm").addEventListener("change", refreshInterruptReview);
+$("#interrupt-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearErrors();
+  try {
+    if (!token) throw new Error("Start a demo session first.");
+    if (!$("#interrupt-confirm").checked) throw new Error("Confirm the review first.");
+    const severity = document.querySelector('input[name="severity"]:checked').value;
+    const result = await api("/v1/operations/dependencies/" +
+      encodeURIComponent($("#dependency").value) + "/interrupt", {method: "POST",
+      body: JSON.stringify({
+        severity: Number(severity),
+        summary: $("#interrupt-summary").value,
+        fallback_note: $("#fallback-note").value,
+      })});
+    const incident = result.incident;
+    const recipients = incident.alerts.length
+      ? incident.alerts.map((alert) => alert.group_label + " via " + alert.channel +
+        " " + alert.contact_ref).join("; ")
+      : "no staffed contact — the incident is recorded as unalerted";
+    announce("INTERRUPTED " + incident.dependency_key + " at severity " +
+             incident.severity + ". Alerts: " + recipients + ". New reliance " +
+             (result.reliance.blocked ? "is blocked." : "may proceed."),
+             {word: result.reliance.blocked ? "BLOCKED" : "INTERRUPTED",
+              kind: result.reliance.blocked ? "held" : "review"});
+    $("#interrupt-confirm").checked = false;
+    $("#interrupt-submit").disabled = true;
+    await loadOperations();
+  } catch (error) { fail(error); }
+});
+
+document.addEventListener("session-started", () => {
+  loadRegistry().catch(fail);
+  loadOperations().catch(fail);
+});
+"""
+    return page(title="Operations",
+                description="Dependency health, queue age, archive gaps, expired "
+                            "grants, delivery failures, the staffed roster and the tested fallbacks.",
+                current="/app/operations", body=body, script=script)
+
+
 PAGES = {
     "/app": render_index,
     "/app/return": render_return_page,
     "/app/stop-report": render_stop_report_page,
     "/app/export": render_export_page,
     "/app/signing-review": render_signing_review_page,
+    "/app/operations": render_operations_page,
 }
