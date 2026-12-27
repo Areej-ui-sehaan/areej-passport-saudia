@@ -18,11 +18,20 @@ class ExitFixture(ExportFixture):
         projects.set_party(self.store, self.admin, self.pid, "records_custodian", {
             "organisation_id": UTIL_ORG, "person_id": KABIR,
             "delegation_ref": "Utility records custody (fictional)"})
+        # PRD 23: transfer, cost and successor responsibility exist before the
+        # first live case, and the contract funds post-closure verification.
+        self.plan = exit_delivery.define_exit_plan(
+            self.store, self.records, project_id=self.pid,
+            successor_org_id=UTIL_ORG,
+            transfer_responsibility="Custodian keeps the verified copy (fictional)",
+            cost_responsibility="Pilot contract bears exit and retrieval cost (fictional)",
+            funding_ref="Contract schedule 9 funding (fictional)")
         self.delivery = exit_delivery.create_exit_delivery(
             self.store, self.records, project_id=self.pid,
             destinations=[CUSTODIAN, CONTRACTOR],
             verifier_ref="bp-verify/1.0 checksum-pinned (fictional)",
-            successor_org_id=None)
+            successor_org_id=None,
+            verifier_support_until="2035-12-31")
 
     def accept_all(self):
         exit_delivery.record_acceptance(
@@ -51,13 +60,15 @@ class TestExitPlan(ExitFixture):
         with self.assertRaises(ApiError) as ctx:
             exit_delivery.create_exit_delivery(
                 self.store, self.records, project_id=self.pid,
-                destinations=[CUSTODIAN])
+                destinations=[CUSTODIAN],
+                verifier_support_until="2035-12-31")
         self.assertEqual(ctx.exception.code, "DESTINATIONS_REQUIRED")
         with self.assertRaises(ApiError) as ctx:
             exit_delivery.create_exit_delivery(
                 self.store, self.records, project_id=self.pid,
                 destinations=[CUSTODIAN, {"organisation_id": UTIL_ORG,
-                                          "role": "CONTRACTOR_RECORDS"}])
+                                          "role": "CONTRACTOR_RECORDS"}],
+                verifier_support_until="2035-12-31")
         self.assertEqual(ctx.exception.code, "DESTINATIONS_NOT_DISTINCT")
         with self.assertRaises(ApiError) as ctx:
             exit_delivery.create_exit_delivery(
@@ -69,7 +80,8 @@ class TestExitPlan(ExitFixture):
             exit_delivery.create_exit_delivery(
                 self.store, self.records, project_id=self.pid,
                 destinations=[CUSTODIAN, {"organisation_id": "ORG-GHOST",
-                                          "role": "CONTRACTOR_RECORDS"}])
+                                          "role": "CONTRACTOR_RECORDS"}],
+                verifier_support_until="2035-12-31")
         self.assertEqual(ctx.exception.code, "ORG_UNKNOWN")
 
     def test_delivery_records_package_verifier_and_residual_obligations(self):
@@ -81,7 +93,8 @@ class TestExitPlan(ExitFixture):
             basis_ref="Contract retention (fictional)")
         delivery = exit_delivery.create_exit_delivery(
             self.store, self.records, project_id=self.pid,
-            destinations=[CUSTODIAN, CONTRACTOR])
+            destinations=[CUSTODIAN, CONTRACTOR],
+            verifier_support_until="2035-12-31")
         self.assertEqual(len(delivery["destinations"]), 2)
         self.assertTrue(delivery["verifier_ref"])
         self.assertTrue(delivery["package_content_digest"])
@@ -98,7 +111,8 @@ class TestExitPlan(ExitFixture):
         with self.assertRaises(ApiError) as ctx:
             exit_delivery.create_exit_delivery(
                 self.store, weak, project_id=self.pid,
-                destinations=[CUSTODIAN, CONTRACTOR])
+                destinations=[CUSTODIAN, CONTRACTOR],
+                verifier_support_until="2035-12-31")
         self.assertEqual(ctx.exception.code, "MFA_REQUIRED")
 
 
@@ -185,3 +199,234 @@ class TestAcceptanceAndClosure(ExitFixture):
         listed = exit_delivery.list_exit_deliveries(self.store, self.records,
                                                    self.pid)
         self.assertEqual(listed[0]["status"], "account_closed")
+
+class TestExitPlanAmendment(ExportFixture):
+    """PRD 23 amendment: the plan, the support window and the custodian's
+    independence are recorded before the first live case and checked at exit."""
+
+    def plan(self, **kw):
+        kw.setdefault("successor_org_id", UTIL_ORG)
+        kw.setdefault("transfer_responsibility",
+                      "Custodian keeps the verified copy (fictional)")
+        kw.setdefault("cost_responsibility",
+                      "Pilot contract bears exit and retrieval cost (fictional)")
+        kw.setdefault("funding_ref", "Contract schedule 9 funding (fictional)")
+        return exit_delivery.define_exit_plan(self.store, self.records,
+                                              project_id=self.pid, **kw)
+
+    def deliver(self, **kw):
+        kw.setdefault("destinations", [CUSTODIAN, CONTRACTOR])
+        kw.setdefault("verifier_support_until", "2035-12-31")
+        return exit_delivery.create_exit_delivery(self.store, self.records,
+                                                  project_id=self.pid, **kw)
+
+    def test_a_delivery_needs_a_recorded_exit_plan(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver()
+        self.assertEqual(ctx.exception.code, "EXIT_PLAN_REQUIRED")
+        self.assertEqual(ctx.exception.status, 422)
+        with self.assertRaises(ApiError) as ctx:
+            exit_delivery.get_exit_plan(self.store, self.records, self.pid)
+        self.assertEqual(ctx.exception.code, "EXIT_PLAN_REQUIRED")
+        plan = self.plan()
+        self.assertEqual(plan["status"], "active")
+        self.assertEqual(plan["successor_org_id"], UTIL_ORG)
+        fetched = exit_delivery.get_exit_plan(self.store, self.records, self.pid)
+        self.assertEqual(fetched["id"], plan["id"])
+        self.assertIsNone(fetched["supersedes"])
+
+    def test_the_plan_names_transfer_cost_and_funding(self):
+        for missing, kw in [
+            ("transfer_responsibility (who hands over what)",
+             {"transfer_responsibility": ""}),
+            ("cost_responsibility (who bears the exit cost)",
+             {"cost_responsibility": "  "}),
+            ("funding_ref (the commitment that funds post-closure verification "
+             "and retrieval)", {"funding_ref": ""}),
+        ]:
+            with self.assertRaises(ApiError) as ctx:
+                self.plan(**kw)
+            self.assertEqual(ctx.exception.code, "MISSING_BASIS")
+            self.assertIn(missing, ctx.exception.message)
+        with self.assertRaises(ApiError) as ctx:
+            self.plan(successor_org_id="ORG-GHOST")
+        self.assertEqual(ctx.exception.code, "ORG_UNKNOWN")
+        with self.store.tx() as conn:
+            conn.execute(
+                "INSERT INTO organisations(id,legal_name,display_name,org_type,"
+                "status,verified_by,verified_at,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                ("ORG-OUTSIDER", "Outsider Ltd (fictional)", "Outsider",
+                 "vendor", "verified", FARAH, "2026-01-01T00:00:00Z",
+                 "2026-01-01T00:00:00Z"))
+        with self.assertRaises(ApiError) as ctx:
+            self.plan(successor_org_id="ORG-OUTSIDER")
+        self.assertEqual(ctx.exception.code, "SUCCESSOR_NOT_APPROVED")
+
+    def test_a_revised_plan_supersedes_without_deleting(self):
+        first = self.plan()
+        second = self.plan(transfer_responsibility="Revised hand-over (fictional)")
+        self.assertEqual(second["supersedes_id"], first["id"])
+        old = self.store.q1("SELECT * FROM exit_plans WHERE id=?", (first["id"],))
+        self.assertEqual(old["status"], "superseded")
+        self.assertEqual(exit_delivery.get_exit_plan(
+            self.store, self.records, self.pid)["id"], second["id"])
+        delivery = self.deliver()
+        self.assertEqual(delivery["plan_id"], second["id"])
+        self.assertEqual(delivery["exit_plan"]["id"], second["id"])
+
+    def test_verifier_support_must_outlive_the_retention_horizon(self):
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver()
+        self.assertEqual(ctx.exception.code, "EXIT_PLAN_REQUIRED")
+        self.plan()
+        with self.assertRaises(ApiError) as ctx:
+            exit_delivery.create_exit_delivery(
+                self.store, self.records, project_id=self.pid,
+                destinations=[CUSTODIAN, CONTRACTOR])
+        self.assertEqual(ctx.exception.code, "MISSING_BASIS")
+        retention.define_schedule(
+            self.store, self.records, project_id=self.pid,
+            record_class="CASE_RECORD", trigger_kind="CASE_CLOSED",
+            minimum_days=3650,
+            instrument="Pilot contract clause 7 (fictional)",
+            basis_ref="Contract retention (fictional)")
+        horizon = exit_delivery.retention_horizon(self.store, self.records,
+                                                  self.pid)
+        self.assertTrue(horizon["at"], horizon)
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver(verifier_support_until="2027-06-30")
+        self.assertEqual(ctx.exception.code, "VERIFIER_OUTLIVED_BY_RETENTION")
+        self.assertEqual(ctx.exception.extra["retention_horizon_at"],
+                         horizon["at"])
+        self.assertEqual(ctx.exception.next_actions,
+                         ["PIN_VERIFIER_RELEASE_FOR_RETENTION_WINDOW"])
+        delivery = self.deliver(verifier_support_until=horizon["at"])
+        self.assertEqual(delivery["retention_horizon_at"], horizon["at"])
+        self.assertEqual(delivery["retention_horizon"]["basis"],
+                         "LONGEST_DATED_OBLIGATION")
+        self.assertEqual(delivery["verifier_support"], "VALID")
+
+    def test_successor_is_the_one_the_plan_names(self):
+        self.plan(successor_org_id=UTIL_ORG)
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver(successor_org_id="ORG-EPC-DEMO")
+        self.assertEqual(ctx.exception.code, "SUCCESSOR_MISMATCH")
+        self.assertEqual(ctx.exception.extra["planned_successor_org_id"], UTIL_ORG)
+        delivery = self.deliver()
+        self.assertEqual(delivery["successor_org_id"], UTIL_ORG)
+        self.assertEqual(delivery["custodian_org_id"], UTIL_ORG)
+
+    def test_the_exit_verifier_must_be_a_supported_release(self):
+        from app import verifier_release
+        self.plan()
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver(verifier_release_id="VRL-GHOST")
+        self.assertEqual(ctx.exception.code, "VERIFIER_RELEASE_UNKNOWN")
+        release = verifier_release.register_release(
+            self.store, self.admin, verifier_version="bp-verify/1.1 (fictional)",
+            release_ref="Verifier 1.1 pinned bundle (fictional)")
+        pinned = self.deliver(verifier_release_id=release["id"])
+        self.assertEqual(pinned["verifier_release_id"], release["id"])
+        self.assertEqual(pinned["verifier_ref"], release["release_ref"])
+        with self.store.tx() as conn:
+            conn.execute("UPDATE verifier_releases SET status='retired', "
+                         "retired_at=? WHERE id=?",
+                         ("2026-12-01T00:00:00Z", release["id"]))
+        with self.assertRaises(ApiError) as ctx:
+            self.deliver(verifier_release_id=release["id"])
+        self.assertEqual(ctx.exception.code, "VERIFIER_RELEASE_RETIRED")
+        self.assertEqual(ctx.exception.extra["retired_at"],
+                         "2026-12-01T00:00:00Z")
+
+    def test_closure_snapshots_protective_holds_and_support_window(self):
+        self.plan()
+        delivery = self.deliver()
+        retention.place_preservation_hold(
+            self.store, self.records, project_id=self.pid,
+            scope_ref=self.batch["id"], record_class="CASE_RECORD",
+            reason="Late preservation request (fictional)")
+        self.accept_plan_delivery(delivery)
+        closed = exit_delivery.deactivate_account(
+            self.store, self.records, delivery["id"],
+            deactivation_ref="Billing closure (fictional)")
+        self.assertEqual(closed["status"], "account_closed")
+        holds = {h["kind"] for h in closed["holds_at_closure"]}
+        self.assertIn("preservation", holds)
+        self.assertTrue(all(h.get("record_class") == "CASE_RECORD"
+                            for h in closed["holds_at_closure"]
+                            if h["kind"] == "preservation"))
+        self.assertEqual(closed["verifier_support_until"], "2035-12-31T00:00:00Z")
+        self.assertEqual(closed["verifier_support"], "VALID")
+        event = self.store.q1(
+            "SELECT payload_json FROM audit_events WHERE action='BILLED_ACCOUNT_CLOSED'")
+        import json as _json
+        payload = _json.loads(event["payload_json"])
+        self.assertGreaterEqual(payload["proof_under_holds"], 1)
+        self.assertTrue(payload["records_retained"])
+
+    def test_only_the_designated_custodian_verifies_after_closure(self):
+        self.plan()
+        delivery = self.deliver()
+        self.accept_plan_delivery(delivery)
+        exit_delivery.deactivate_account(
+            self.store, self.records, delivery["id"],
+            deactivation_ref="Billing closure (fictional)")
+        with self.assertRaises(ApiError) as ctx:
+            exit_delivery.verify_retained(self.store, self.admin, delivery["id"],
+                                          trust_policy=None)
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(ctx.exception.code, "NOT_A_CUSTODIAN")
+        self.assertEqual(ctx.exception.extra["custodian_org_id"], UTIL_ORG)
+        result = exit_delivery.verify_retained(
+            self.store, self.records, delivery["id"], trust_policy=None)
+        self.assertTrue(result["independence"]["designated_custodian"])
+        self.assertTrue(result["independence"]["vendor_account_closed"])
+        self.assertEqual(result["independence"]["post_closure_funding_ref"],
+                         "Contract schedule 9 funding (fictional)")
+        self.assertEqual(result["independence"]["post_closure_retrieval_ref"],
+                         "Contract schedule 9 funding (fictional)")
+        self.assertEqual(result["independence"]["verified_from_org"], UTIL_ORG)
+        self.assertEqual(result["retention_horizon_at"], delivery["retention_horizon_at"])
+
+    def test_a_lapsed_support_window_is_reported_not_hidden(self):
+        self.plan()
+        delivery = self.deliver()
+        with self.store.tx() as conn:
+            conn.execute(
+                "UPDATE exit_deliveries SET verifier_support_until=? WHERE id=?",
+                ("2020-01-01T00:00:00Z", delivery["id"]))
+        again = exit_delivery.get_exit_delivery(self.store, self.records,
+                                                delivery["id"])
+        self.assertEqual(again["verifier_support"], "LAPSED")
+        result = exit_delivery.verify_retained(
+            self.store, self.records, delivery["id"], trust_policy=None)
+        self.assertEqual(result["verifier_support"], "LAPSED")
+        self.assertEqual(result["verifier_support_until"], "2020-01-01T00:00:00Z")
+
+    def test_the_custodian_copy_must_be_the_retained_package(self):
+        self.plan()
+        delivery = self.deliver()
+        self.accept_plan_delivery(delivery)
+        with self.store.tx() as conn:
+            conn.execute(
+                "UPDATE exit_delivery_destinations SET package_content_digest=? "
+                "WHERE delivery_id=? AND destination_role='UTILITY_CUSTODIAN'",
+                ("0" * 64, delivery["id"]))
+        with self.assertRaises(ApiError) as ctx:
+            exit_delivery.deactivate_account(
+                self.store, self.records, delivery["id"],
+                deactivation_ref="Billing closure (fictional)")
+        self.assertEqual(ctx.exception.code, "CUSTODIAN_COPY_MISMATCH")
+        self.assertEqual(ctx.exception.extra["custodian_org_id"], UTIL_ORG)
+
+    def accept_plan_delivery(self, delivery):
+        exit_delivery.record_acceptance(
+            self.store, self.records, delivery["id"],
+            acceptance_ref="Utility custodian receipt (fictional)",
+            destination_role="UTILITY_CUSTODIAN")
+        exit_delivery.record_acceptance(
+            self.store, self.admin, delivery["id"],
+            acceptance_ref="Contractor receipt (fictional)",
+            destination_role="CONTRACTOR_RECORDS")
+        return exit_delivery.get_exit_delivery(self.store, self.records,
+                                               delivery["id"])
