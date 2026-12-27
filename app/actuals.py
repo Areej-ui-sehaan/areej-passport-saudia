@@ -13,6 +13,7 @@ only under an approved procedure and never counts as complete.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 
 from . import auth, cases, holds as holdsvc, projects
@@ -20,7 +21,7 @@ from .auth import Actor
 from .db import Store
 from .errors import ApiError, validation, missing_basis, concealed_not_found
 from .quantities import parse_volume, litres_to_str
-from .util import new_id, now_iso, parse_instant, iso_z, canonical_json, sha256_hex
+from .util import new_id, now_dt, now_iso, parse_instant, iso_z, canonical_json, sha256_hex
 
 BUCKETS = {
     "network": "NETWORK_MOVEMENT", "network_movement": "NETWORK_MOVEMENT",
@@ -63,6 +64,29 @@ def _optional_amount(raw, field):
     return litres
 
 
+def _parse_window(started_raw, ended_raw):
+    """Reported activity window (ADR 25): date-only bounds are whole
+    days (ADR 21 helper); future-dated actuals are plans, not facts, and
+    refuse.  A date-only `ended_at` is an exclusive whole-day sentinel,
+    so the future guard applies to instant-form ends only."""
+    started = holdsvc._bound_instant(started_raw, "started_at")
+    if started is None:
+        raise missing_basis("started_at")
+    ended = holdsvc._bound_instant(ended_raw, "ended_at", is_end=True)
+    if ended and ended < started:
+        raise validation("ended_at must not precede started_at.")
+    horizon = now_dt() + timedelta(seconds=60)
+    if started > horizon:
+        raise validation("started_at is in the future; execution reports "
+                         "record reported activity, not plans.",
+                         code="EXECUTION_IN_FUTURE", field="started_at")
+    if ended and ended > horizon and "T" in str(ended_raw):
+        raise validation("ended_at is in the future; execution reports "
+                         "record reported activity, not plans.",
+                         code="EXECUTION_IN_FUTURE", field="ended_at")
+    return started, ended
+
+
 def _execution_or_404(store: Store, execution_id) -> dict:
     row = store.q1("SELECT * FROM execution_reports WHERE id=?", (execution_id,))
     if not row:
@@ -86,11 +110,19 @@ def _superseded_ids(store: Store, batch_id) -> set:
 def _effective_executions(store: Store, batch_id) -> list:
     gone = _superseded_ids(store, batch_id)
     return [dict(r) for r in store.q(
-        "SELECT * FROM execution_reports WHERE batch_id=? ORDER BY started_at, created_at, id",
+        "SELECT * FROM execution_reports WHERE batch_id=? "
+        "ORDER BY started_at, created_at, rowid",
         (batch_id,)) if r["id"] not in gone]
 
 
 def _selected_decision(store: Store, batch_id, revision_id, relied_decision_id):
+    """(cover, cited_id) — ADR 25.  Cover is the verified authorisation
+    flags may rely on; cited_id is the decision the reporter named.  A
+    citation is stored as a fact, but only a verified authorisation
+    earns cover — an unverified or non-authorising citation flags
+    WITHOUT_AUTHORISATION instead of manufacturing approval.  Uncited
+    reports auto-pick only within their own revision (exact revision,
+    §08/§09)."""
     if relied_decision_id:
         row = store.q1("SELECT * FROM decisions WHERE id=?", (relied_decision_id,))
         if not row:
@@ -100,13 +132,18 @@ def _selected_decision(store: Store, batch_id, revision_id, relied_decision_id):
         if not rev or rev["batch_id"] != batch_id:
             raise validation("relied_decision_id belongs to a different batch.",
                              code="DECISION_BATCH_MISMATCH")
-        return dict(row)
+        row = dict(row)
+        cover = row if (row["verification_status"] == "verified"
+                        and row["is_authorisation"]) else None
+        return cover, row["id"]
     rows = [dict(r) for r in store.q(
         "SELECT d.* FROM decisions d JOIN batch_revisions r ON r.id=d.revision_id "
-        "WHERE r.batch_id=? AND d.is_authorisation=1 AND d.verification_status='verified' "
-        "ORDER BY CASE WHEN d.revision_id=? THEN 0 ELSE 1 END, d.verified_at DESC, d.id DESC",
+        "WHERE r.batch_id=? AND d.revision_id=? AND d.is_authorisation=1 "
+        "AND d.verification_status='verified' "
+        "ORDER BY d.verified_at DESC, d.rowid DESC",
         (batch_id, revision_id or ""))]
-    return rows[0] if rows else None
+    cover = rows[0] if rows else None
+    return cover, (cover["id"] if cover else None)
 
 
 def _decision_cap(store: Store, decision, revision_id):
@@ -180,14 +217,14 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
     direction = (direction or "observation").strip().lower()
     if direction not in DIRECTIONS:
         raise validation("direction must be observation, outgoing or incoming.")
+    auth.resolve_party_refs(store, operator_person_id, operator_org_id,
+                            person_field="operator_person_id",
+                            org_field="operator_org_id")
     litres, raw_text, unit_used = _parse_amount(
         quantity_raw if quantity_raw is not None else quantity_litres, unit=unit)
     if litres < 0:
         raise validation("quantity cannot be negative.", field="quantity")
-    started = parse_instant(started_at, "started_at")
-    ended = parse_instant(ended_at, "ended_at") if ended_at else None
-    if ended and ended < started:
-        raise validation("ended_at must not precede started_at.")
+    started, ended = _parse_window(started_at, ended_at)
     if revision_id:
         rev = store.q1("SELECT * FROM batch_revisions WHERE id=? AND batch_id=?",
                        (revision_id, batch_id))
@@ -200,11 +237,15 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
     source_ref = str(source_ref or "").strip()
     if source_ref:
         existing = store.q1("SELECT * FROM execution_reports WHERE batch_id=? AND source_ref=? "
-                            "ORDER BY created_at, id LIMIT 1", (batch_id, source_ref))
+                            "ORDER BY created_at, rowid LIMIT 1", (batch_id, source_ref))
         if existing:
             same = (Decimal(existing["quantity_litres"]) == litres
                     and existing["bucket"] == bucket_norm
-                    and existing["started_at"] == iso_z(started))
+                    and existing["started_at"] == iso_z(started)
+                    and existing["ended_at"] == (iso_z(ended) if ended else None)
+                    and existing["direction"] == direction
+                    and existing["receiving_point"] == (receiving_point or "")
+                    and existing["deviations_text"] == (deviations_text or ""))
             if same:
                 out = _public_execution(dict(existing))
                 out["duplicate"] = True
@@ -212,7 +253,7 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
             raise validation("This source record was already reported with different facts.",
                              code="EXECUTION_SOURCE_CONFLICT",
                              existing_execution_id=existing["id"])
-    decision = _selected_decision(store, batch_id, revision_id, relied_decision_id)
+    decision, cited_id = _selected_decision(store, batch_id, revision_id, relied_decision_id)
     flags = _compute_flags(store, batch, revision_id=revision_id, bucket=bucket_norm,
                            started=started, ended=ended, litres=litres, decision=decision)
     exec_id = new_id("EXE")
@@ -229,7 +270,7 @@ def record_execution_report(store: Store, actor: Actor, *, batch_id, revision_id
              raw_text, litres_to_str(litres), unit_used, quantity_basis or "",
              operator_ref or "", operator_person_id, operator_org_id,
              receiving_point or "", source_ref, deviations_text or "",
-             decision["id"] if decision else None, json.dumps(flags, sort_keys=True),
+             cited_id, json.dumps(flags, sort_keys=True),
              "required" if flags else "not_required",
              actor.person_id, actor.acting_org_id, now_iso()))
         store.append_event(conn, organisation_id=actor.acting_org_id,
@@ -254,7 +295,8 @@ def get_execution_report(store: Store, actor: Actor, execution_id) -> dict:
 def list_execution_reports(store: Store, actor: Actor, batch_id) -> list:
     cases.require_batch_access(store, actor, batch_id)
     return [_public_execution(dict(r)) for r in store.q(
-        "SELECT * FROM execution_reports WHERE batch_id=? ORDER BY started_at, created_at, id",
+        "SELECT * FROM execution_reports WHERE batch_id=? "
+        "ORDER BY started_at, created_at, rowid",
         (batch_id,))]
 
 
@@ -276,14 +318,19 @@ def amend_execution_report(store: Store, actor: Actor, execution_id, *,
         (quantity_litres if quantity_litres is not None else
          f"{old['quantity_litres']} {old['unit']}"), unit=unit)
     started_raw = started_at or old["started_at"]
-    started = parse_instant(started_raw, "started_at")
-    ended = parse_instant(ended_at or old["ended_at"], "ended_at") if (ended_at or old["ended_at"]) else None
-    decision = _selected_decision(store, old["batch_id"], old.get("revision_id"), None)
+    started, ended = _parse_window(started_raw, ended_at or old["ended_at"])
+    decision, cited_id = _selected_decision(store, old["batch_id"], old.get("revision_id"), None)
     flags = _compute_flags(store, batch, revision_id=old.get("revision_id"),
                            bucket=new_bucket, started=started, ended=ended,
                            litres=litres, decision=decision, exclude_id=old["id"])
     new_id_value = new_id("EXE")
-    amend_source = str(source_ref or "").strip() or f"{old['source_ref']}#amendment-{new_id_value}" if old["source_ref"] else ""
+    explicit_source = str(source_ref or "").strip()
+    if explicit_source:
+        amend_source = explicit_source
+    elif old["source_ref"]:
+        amend_source = f"{old['source_ref']}#amendment-{new_id_value}"
+    else:
+        amend_source = ""
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO execution_reports(id,batch_id,revision_id,project_id,"
@@ -298,10 +345,10 @@ def amend_execution_report(store: Store, actor: Actor, execution_id, *,
              direction or old["direction"], iso_z(started),
              iso_z(ended) if ended else None, raw_text, litres_to_str(litres), unit_used,
              quantity_basis or old["quantity_basis"],
-             operator_ref or old["operator_ref"], actor.person_id, actor.acting_org_id,
+             operator_ref or old["operator_ref"], old["operator_person_id"], old["operator_org_id"],
              receiving_point or old["receiving_point"], amend_source,
              deviations_text or old["deviations_text"],
-             decision["id"] if decision else None, json.dumps(flags, sort_keys=True),
+             cited_id, json.dumps(flags, sort_keys=True),
              "required" if flags else "not_required",
              actor.person_id, actor.acting_org_id, now_iso()))
         store.append_event(conn, organisation_id=actor.acting_org_id,
@@ -336,6 +383,22 @@ def record_incident_review(store: Store, actor: Actor, execution_id, *, outcome_
     auth.check_action(store, actor, "execution_report", project_id=batch["project_id"])
     if not outcome_ref or not str(outcome_ref).strip():
         raise missing_basis("outcome_ref")
+    if row["incident_review_status"] == "reviewed":
+        raise validation("This incident review was already recorded; its "
+                         "attribution is preserved.",
+                         code="INCIDENT_REVIEW_ALREADY_RECORDED",
+                         execution_id=execution_id)
+    if not json.loads(row["flags_json"] or "[]"):
+        raise validation("This report carries no exception flags; no "
+                         "incident review is required.",
+                         code="INCIDENT_REVIEW_NOT_REQUIRED",
+                         execution_id=execution_id)
+    if actor.person_id == row["reported_by_person"]:
+        raise ApiError(403, "REVIEWER_IS_REPORTER",
+                       "The reporter cannot record the incident review of "
+                       "their own report; an independent authorised person "
+                       "must review it.",
+                       next_actions=["ASK_INDEPENDENT_REVIEWER"])
     with store.tx() as conn:
         conn.execute(
             "UPDATE execution_reports SET incident_review_status='reviewed', "
@@ -615,4 +678,5 @@ def get_closeout(store: Store, actor: Actor, closeout_id) -> dict:
 def list_closeouts(store: Store, actor: Actor, batch_id) -> list:
     cases.require_batch_access(store, actor, batch_id)
     return [_public_closeout(dict(r)) for r in store.q(
-        "SELECT * FROM closeout_runs WHERE batch_id=? ORDER BY created_at, id", (batch_id,))]
+        "SELECT * FROM closeout_runs WHERE batch_id=? ORDER BY created_at, rowid",
+        (batch_id,))]
