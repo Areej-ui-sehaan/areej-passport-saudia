@@ -76,7 +76,9 @@ class TestExitPlan(ExitFixture):
         retention.define_schedule(
             self.store, self.records, project_id=self.pid,
             record_class="CASE_RECORD", trigger_kind="CASE_CLOSED",
-            minimum_days=365, basis_ref="Contract retention (fictional)")
+            minimum_days=365,
+            instrument="Pilot contract clause 7 (fictional)",
+            basis_ref="Contract retention (fictional)")
         delivery = exit_delivery.create_exit_delivery(
             self.store, self.records, project_id=self.pid,
             destinations=[CUSTODIAN, CONTRACTOR])

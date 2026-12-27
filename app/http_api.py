@@ -366,6 +366,25 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/batches/{batch_id}/disposition-requests",
           self.list_dispositions)
         r("GET", "/v1/batches/{batch_id}/retrieval", self.retrieve_records)
+        r("GET", "/v1/projects/{project_id}/retention-classification",
+          self.retention_classification)
+        r("POST", "/v1/batches/{batch_id}/retention-reviews",
+          self.raise_retention_review)
+        r("GET", "/v1/batches/{batch_id}/retention-reviews",
+          self.list_retention_reviews)
+        r("POST", "/v1/retention-reviews/{review_id}/resolve",
+          self.resolve_retention_review)
+        r("POST", "/v1/dispositions/{disposition_id}/approve",
+          self.approve_disposition)
+        r("POST", "/v1/dispositions/{disposition_id}/execute",
+          self.execute_disposition)
+        r("GET", "/v1/dispositions/{disposition_id}/certificate",
+          self.disposition_certificate)
+        r("GET", "/v1/batches/{batch_id}/retention-conflicts",
+          self.list_retention_conflicts)
+        r("POST", "/v1/retention-conflicts/{conflict_id}/resolve",
+          self.resolve_retention_conflict)
+        r("POST", "/v1/batches/{batch_id}/restore", self.restore_batch)
         r("POST", "/v1/projects/{project_id}/exit-deliveries",
           self.create_exit_delivery)
         r("GET", "/v1/projects/{project_id}/exit-deliveries",

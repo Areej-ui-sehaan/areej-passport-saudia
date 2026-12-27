@@ -17,8 +17,18 @@ class RetentionFixture(ExportFixture):
         kw.setdefault("party_org_id", "*")
         kw.setdefault("trigger_kind", "RECORDED")
         kw.setdefault("minimum_days", 0)
+        kw.setdefault("instrument", "Pilot contract clause 7 (fictional)")
         kw.setdefault("basis_ref", "Pilot schedule basis (fictional)")
         return retention.define_schedule(self.store, self.records, **kw)
+
+    def schedule_all(self, minimum_days=0):
+        """Schedule every record class the batch actually holds."""
+        classes = retention.present_classes(self.store, self.batch)
+        out = []
+        for record_class in classes:
+            out.append(self.schedule(record_class=record_class,
+                                     minimum_days=minimum_days))
+        return out
 
     def preservation_hold(self, actor_obj=None, **kw):
         kw.setdefault("project_id", self.pid)
@@ -120,7 +130,7 @@ class TestPreservationHolds(RetentionFixture):
 
 class TestDisposition(RetentionFixture):
     def test_cancellation_during_hold_retains_and_records_stay_retrievable(self):
-        self.schedule(minimum_days=30)
+        self.schedule_all(minimum_days=30)
         self.preservation_hold(self.records)
         result = retention.request_disposition(
             self.store, self.records, batch_id=self.batch["id"],
@@ -143,7 +153,7 @@ class TestDisposition(RetentionFixture):
             "SELECT id FROM evidence_files WHERE id=?", (self.evidence["id"],)))
 
     def test_authorised_disposition_when_obligations_have_run(self):
-        self.schedule(minimum_days=0)
+        self.schedule_all(minimum_days=0)
         state = self.obligations()
         self.assertTrue(all(row["status"] == "OVERDUE"
                             for row in state["obligations"]), state)

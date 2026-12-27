@@ -295,6 +295,76 @@ CREATE TABLE IF NOT EXISTS export_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_export_jobs_project
     ON export_jobs(project_id, requested_at);
+
+-- ---------------------------------------------------------------------------
+-- PR-26 amendment: obligations that cannot be resolved, the owner approval
+-- that must precede retirement, the disposal evidence that records it, the
+-- conflict referral when one party seeks deletion under another party's hold,
+-- and the restore that applies the disposition ledger before records become
+-- searchable again.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS retention_reviews (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    batch_id TEXT REFERENCES batches(id),
+    record_class TEXT NOT NULL,
+    party_org_id TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved')),
+    accountable_person TEXT NOT NULL,
+    accountable_org TEXT NOT NULL,
+    review_due_at TEXT NOT NULL,
+    resolution TEXT NOT NULL DEFAULT '',
+    resolved_by_person TEXT,
+    resolved_by_org TEXT,
+    resolved_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_retention_reviews_batch
+    ON retention_reviews(batch_id, status);
+
+CREATE TABLE IF NOT EXISTS disposal_certificates (
+    id TEXT PRIMARY KEY,
+    disposition_id TEXT NOT NULL UNIQUE
+        REFERENCES retention_dispositions(id),
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    batch_id TEXT REFERENCES batches(id),
+    disposed_json TEXT NOT NULL DEFAULT '[]',
+    backup_expires_at TEXT NOT NULL,
+    ledger_digest TEXT NOT NULL,
+    executed_by_person TEXT NOT NULL,
+    executed_by_org TEXT NOT NULL,
+    executed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS retention_conflicts (
+    id TEXT PRIMARY KEY,
+    disposition_id TEXT NOT NULL REFERENCES retention_dispositions(id),
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    batch_id TEXT REFERENCES batches(id),
+    hold_ids_json TEXT NOT NULL DEFAULT '[]',
+    referred_to_org_id TEXT NOT NULL,
+    segregated_to_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'referred'
+        CHECK (status IN ('referred','resolved')),
+    resolution TEXT NOT NULL DEFAULT '',
+    resolved_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_retention_conflicts_batch
+    ON retention_conflicts(batch_id, status);
+
+CREATE TABLE IF NOT EXISTS retention_restores (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    batch_id TEXT NOT NULL REFERENCES batches(id),
+    searchable_json TEXT NOT NULL DEFAULT '[]',
+    withheld_json TEXT NOT NULL DEFAULT '[]',
+    applied_by_person TEXT NOT NULL,
+    applied_by_org TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 # Additive columns that keep the original bytes an export must ship.
@@ -303,4 +373,21 @@ CREATE INDEX IF NOT EXISTS idx_export_jobs_project
 PR24_COLUMNS = {
     "evidence_files": {"content_blob": "BLOB"},
     "signed_artefacts": {"content_blob": "BLOB"},
+    # PR-26 amendment (ADR 36): a schedule names the instrument that creates
+    # the duty and may pin an explicit trigger date; a disposition records the
+    # approval that precedes retirement and the disposal evidence that follows.
+    "retention_schedules": {
+        "instrument": "TEXT NOT NULL DEFAULT ''",
+        "trigger_date": "TEXT",
+    },
+    "retention_dispositions": {
+        "state": "TEXT NOT NULL DEFAULT ''",
+        "approval_note": "TEXT NOT NULL DEFAULT ''",
+        "approved_by_person": "TEXT",
+        "approved_by_org": "TEXT",
+        "approved_at": "TEXT",
+        "executed_at": "TEXT",
+        "certificate_id": "TEXT",
+        "execution_checks_json": "TEXT NOT NULL DEFAULT '[]'",
+    },
 }
