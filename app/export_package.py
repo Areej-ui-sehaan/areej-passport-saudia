@@ -7,7 +7,7 @@ them, signed manifests and signatures, decisions, delegation evidence,
 receipts, disputed entries, the ordered audit journal and a readable
 chronology.
 
-Determinism is a contract, not an accident (ADR 28):
+Determinism is a contract, not an accident (ADR 29):
 
 * the **signed content** (case, events, proof records, readable files and
   every supplied object) is serialised deterministically and hashed into
@@ -47,7 +47,7 @@ REDACTION_CATEGORIES = {"CONTACT_DETAILS", "HIDDEN_METADATA", "ORIGINAL_BYTES"}
 
 #: Tables exported into ``case/case.json`` mapped to the audit ``entity_type``
 #: their rows are journalled under.  A row is in scope when its entity event
-#: sequence is at or below the cutoff (ADR 28); rows that were never
+#: sequence is at or below the cutoff (ADR 29); rows that were never
 #: journalled fall back to their ``created_at``.
 TABLE_ENTITY = {
     "batches": "batch",
@@ -149,7 +149,7 @@ def _cutoff(store: Store, as_of_seq=None) -> tuple[int, str]:
 def _scope_map(store: Store, cutoff_seq: int) -> dict:
     """Every journalled entity's event sequence, including events after the
     cutoff: knowing a row's event exists but is later is what excludes it,
-    even when both writes share a recorded second (ADR 28)."""
+    even when both writes share a recorded second (ADR 29)."""
     out = {}
     for r in store.q("SELECT seq, entity_type, entity_id FROM audit_events ORDER BY seq"):
         out[(r["entity_type"], r["entity_id"])] = int(r["seq"])

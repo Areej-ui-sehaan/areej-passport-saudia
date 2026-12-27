@@ -1,8 +1,8 @@
-# ADR 29 — Offline verification and explicit unknowns (PR-25)
+# ADR 30 — Offline verification and explicit unknowns (PR-25)
 
 **Status:** accepted · implemented (482 tests) · **PR:** PR-25
-(`app/verify.py`, `bp-verify/1.0`) · **See also:** ADR 28 (package),
-ADR 32 (post-exit verification)
+(`app/verify.py`, `bp-verify/1.0`) · **See also:** ADR 29 (package),
+ADR 33 (post-exit verification)
 
 ## Context and problem
 

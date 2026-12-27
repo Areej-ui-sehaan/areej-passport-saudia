@@ -267,6 +267,7 @@ class Iter6Handlers:
             independent_reviewer_person_id=body.get("independent_reviewer_person_id"),
             independent_reviewer_org_id=body.get("independent_reviewer_org_id"),
             evidence_refs=body.get("evidence_refs") or body.get("evidence") or [],
+            evidence_kinds=body.get("evidence_kinds"),
             closeout_run_id=body.get("closeout_run_id"))
 
     def add_dispute_evidence(self, actor, params, query, body):

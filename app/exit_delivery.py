@@ -13,7 +13,7 @@ Closing the billed account must not close the record.  An exit delivery
 
 Verification after exit uses the retained copy and a trust policy supplied
 through an independent channel — never the departing vendor's account, and
-never a root that only the archive provides (ADR 32).
+never a root that only the archive provides (ADR 33).
 """
 from __future__ import annotations
 

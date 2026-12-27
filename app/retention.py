@@ -10,7 +10,7 @@ obligations *and* against live holds; while anything remains, the outcome is
 independent of disposition authority (PRD 23).
 
 Preservation holds are owned by the organisation that placed them: a second
-owner cannot lift them (ADR 30).  Authorised disposition writes an
+owner cannot lift them (ADR 31).  Authorised disposition writes an
 append-only journal row; it never rewrites or silently deletes history in
 this pilot, so an independent reviewer can still see what was disposed of
 and on what basis.
@@ -221,7 +221,7 @@ def release_preservation_hold(store: Store, actor: Actor, hold_id, *, reason="")
     auth.accessible_project_or_404(store, actor, hold["project_id"])
     auth.check_action(store, actor, "retention_admin", project_id=hold["project_id"])
     if hold["owner_org_id"] != actor.acting_org_id:
-        # ADR 30: ownership, not seniority, decides who may lift a hold.
+        # ADR 31: ownership, not seniority, decides who may lift a hold.
         raise ApiError(403, "FOREIGN_RETENTION_HOLD",
                        "Only the organisation that placed this retention hold can "
                        "release it.", next_actions=["ASK_HOLD_OWNER_ORGANISATION"])

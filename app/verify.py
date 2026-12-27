@@ -6,7 +6,7 @@ integrity, signer identity, time evidence, history completeness, freshness
 and scope.  Trust is resolved from a policy handed over through an
 independent administrative channel: a key (or timestamp root) supplied only
 inside the archive is never trusted and yields an explicit unknown rather
-than a pass (ADR 29).
+than a pass (ADR 30).
 
 Distinct outcomes (never collapsed into a single failure reason):
 

@@ -1,8 +1,8 @@
-# ADR 28 — Export package determinism and scope (PR-24)
+# ADR 29 — Export package determinism and scope (PR-24)
 
-**Status:** accepted · implemented (482 tests) · **PR:** PR-24
-(`app/export_package.py`, `app/schema_pr24.py`) · **See also:** ADR 29
-(verification), ADR 31 (redaction)
+**Status:** accepted · implemented (495 tests) · **PR:** PR-24
+(`app/export_package.py`, `app/schema_pr24.py`) · **See also:** ADR 30
+(verification), ADR 32 (redaction)
 
 ## Context and problem
 

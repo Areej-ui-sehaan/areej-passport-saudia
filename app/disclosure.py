@@ -13,7 +13,7 @@ Three things stay separate:
 
 Public-authority disclosures go to the designated reviewer, not to whoever
 holds the file: the reviewer must be a different person from the requester
-and must be the project's designated reviewer where one is named (ADR 31).
+and must be the project's designated reviewer where one is named (ADR 32).
 """
 from __future__ import annotations
 
