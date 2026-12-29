@@ -12,7 +12,7 @@ import unittest
 from app import decision_record as dr, discovery, projects
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       UTIL_ORG)
-from tests.support import complete_workflow
+from tests.support import complete_signed_history, complete_workflow
 from tests.test_http_pr24 import Pr24HttpFixture
 
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
@@ -48,11 +48,14 @@ class Pr41HttpFixture(Pr24HttpFixture):
             reporting_route_channel_id=self.store.q1(
                 "SELECT id FROM field_channels WHERE purpose='records' "
                 "ORDER BY id LIMIT 1")["id"])
-        # G2 cites a core workflow record (PR-43).
-        self.workflow = complete_workflow(
-            self.store, self.pid,
-            self.store.q1("SELECT id FROM batches WHERE project_id=? ORDER BY id "
-                          "LIMIT 1", (self.pid,))["id"])
+        self.batch_id = self.store.q1(
+            "SELECT id FROM batches WHERE project_id=? ORDER BY id LIMIT 1",
+            (self.pid,))["id"]
+        # G2 cites a core workflow record (PR-43) and G3 a signed-history
+        # record (PR-44).
+        self.workflow = complete_workflow(self.store, self.pid, self.batch_id)
+        self.signed_history = complete_signed_history(self.store, self.pid,
+                                                      self.batch_id)
 
     def post_row(self, **kw):
         body = {"obligation": "site", "legal_entity_org_id": DEV_ORG,
@@ -85,6 +88,11 @@ class Pr41HttpFixture(Pr24HttpFixture):
                 {"item": item, "ref": self.workflow["record_id"],
                  "kind": "workflow_record"}
                 for item in dr.GATES["G2"]["items"]]
+        if gate == "G3":
+            body["evidence_items"] = [
+                {"item": item, "ref": self.signed_history["record_id"],
+                 "kind": "signed_history_record"}
+                for item in dr.GATES["G3"]["items"]]
         body.update(kw)
         return self.call(
             "POST", f"/v1/releases/REL-HTTP/gates/{gate}/evidence", body,
