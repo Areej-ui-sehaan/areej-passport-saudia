@@ -380,13 +380,19 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # retention that applies and the DPDP commencement record.  The clock
         # view is registered before the id route so it is not read as an id.
         r("GET", "/v1/incidents/clocks", self.incident_clocks)
+        r("GET", "/v1/incidents/disclosure-matrix", self.disclosure_matrix)
         r("GET", "/v1/incidents", self.list_incidents)
         r("POST", "/v1/incidents", self.raise_incident)
         r("GET", "/v1/incidents/{incident_id}", self.get_incident)
         r("POST", "/v1/incidents/{incident_id}/notify", self.notify_incident)
         r("POST", "/v1/incidents/{incident_id}/close", self.close_incident)
+        r("POST", "/v1/incidents/{incident_id}/qualify", self.qualify_incident)
+        r("GET", "/v1/incidents/{incident_id}/qualifications",
+          self.list_qualifications)
         r("GET", "/v1/retention/log-obligations", self.list_log_obligations)
         r("POST", "/v1/retention/log-obligations", self.declare_log_obligation)
+        r("GET", "/v1/retention/log-disposals", self.list_log_disposals)
+        r("POST", "/v1/retention/log-disposals", self.request_log_disposal)
         r("GET", "/v1/data-protection/provisions", self.list_provisions)
         r("POST", "/v1/data-protection/provisions", self.declare_provision)
         r("GET", "/v1/data-protection/minimisation", self.minimisation)
