@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1220 automated tests
+python3 -m unittest discover -s tests -v          # 1273 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,47 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 41: the minimum production decision record, and gate evidence by owner
+
+[docs/pr-41.md](docs/pr-41.md) covers PRD §32's two requirements after PR-40. A
+case now carries **one row per required decision** — site, network and receiver —
+with the legal entity, acting role, decision type, verified source, controlling
+clause, physical scope, reporting basis, effective time, current validity, open
+conditions, receiver evidence mode, status reason and next reviewer
+(`GET /v1/cases/{id}/decision-record`). Each row references the case's **current**
+proposal or a standing determination that actually applies (`PROPOSAL_NOT_CURRENT`,
+`STANDING_NOT_APPLICABLE`, `REFERENCE_REQUIRED`), and a row against an older
+proposal is returned as excluded rather than silently re-used.
+
+The PRD's own example is the test: a current site consent, a network agreement and
+a missing receiver row produce a summary that shows the two approvals **beside**
+the missing record and hands the next task to `destination_operator`
+(`VERIFY_RECEIVER_SCOPE`). Each obligation carries `satisfied_by` *and*
+`not_satisfied_by`, so re-recording the site consent leaves the summary exactly as
+withheld as it was — one mandatory row with unknown status means
+`EXTERNAL_SUMMARY_WITHHELD`, never a softened positive.
+
+**Gate evidence by owner**: G1–G5 each name the roles that may sign and the record
+they demand, as data. The accountable role signs or nobody does
+(`GATE_REVIEWER_NOT_ACCOUNTABLE`), a gate cannot pass on a partial or padded
+record (`GATE_EVIDENCE_INCOMPLETE`, `GATE_EVIDENCE_UNRECOGNISED`), one person
+cannot be two signatures (`SAME_PERSON_CANNOT_HOLD_TWO_ROLES`), a role signs once
+(`GATE_ROLE_ALREADY_SIGNED`), and G3's reviewer cannot be the person who sealed
+the case (`GATE_SIGNER_IS_RECORDER`). A release goes `READY_FOR_RELEASE` only when
+every gate has every required role and item; `RELEASE_CHANGE`, `NEW_STATE` and
+`MATERIALLY_DIFFERENT_RECEIVER` make the earlier evidence stale and put it back on
+`HOLD` with **A14–A21** listed by name and by the module that replays each.
+`structure_template()` / `POST /v1/projects/from-template` reuse structure, party
+roles, field mappings and fixture logic, and inherit **no** instrument,
+authorisation or decision row (`inherited_counts` all zero, a new case reporting
+three `UNKNOWN` rows) ([docs/pr-41.md](docs/pr-41.md), ADR 55).
+
+```bash
+python3 -m app.decision_record pr41     # the example, the gates, the re-run
+python3 -m app.decision_record gates --release REL-1
+python3 -m app.decision_record rerun    # A14–A21 and the three triggers
 ```
 
 ## §01 / §14 conformance: the withdrawal record and the supersession chain
