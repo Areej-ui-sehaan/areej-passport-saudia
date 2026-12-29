@@ -758,6 +758,7 @@ from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
 from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
 from .schema_next_project import NEXT_PROJECT_SCHEMA
+from .schema_planning_study import PLANNING_STUDY_SCHEMA
 from .schema_release_acceptance import RELEASE_ACCEPTANCE_SCHEMA
 from .schema_shadow_observation import SHADOW_OBSERVATION_SCHEMA
 from .schema_signed_history import SIGNED_HISTORY_SCHEMA
@@ -778,6 +779,7 @@ SCHEMA += SIGNED_HISTORY_SCHEMA
 SCHEMA += SHADOW_OBSERVATION_SCHEMA
 SCHEMA += NEXT_PROJECT_SCHEMA
 SCHEMA += RELEASE_ACCEPTANCE_SCHEMA
+SCHEMA += PLANNING_STUDY_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
 SCHEMA += PR38_SCHEMA

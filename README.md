@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1581 automated tests
+python3 -m unittest discover -s tests -v          # 1660 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -393,6 +393,52 @@ python3 -m app.release_acceptance pr47                    # refuse, run, waive, 
 python3 -m app.release_acceptance state --release REL-…
 python3 -m app.release_acceptance trace --release REL-…
 python3 -m app.release_acceptance summary --release REL-…
+```
+
+## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
+
+[docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study
+advisory — the first research layer, and the first thing in this repository that is
+allowed to be *useful* rather than authoritative. R2-01 installs a licensed,
+expert-approved, **non-biological** reference with its scope, assumptions,
+limitations, reviewer, cost and source rights; **a licence for the export is not a
+licence for the derived use**, and a target shaped like a safety probability is
+refused in the PRD's own words. R2-02 compares the approximation against both the
+reference and a transparent baseline, on scenario families partitioned whole with
+later periods held out: a family in two partitions invalidates the comparison rather
+than being reported with a warning, and a missed tolerance is **recorded** as `HOLD`
+because a measured failure belongs in the quality report. R2-03 computes the interval
+as split-conformal arithmetic — `ceil((n + 1) × level)`; at `n = 99`, `0.9` that is
+rank 90, and §27's worked example comes out `[5.0, 11.0]` — and when the rank exceeds
+`n` it withholds the interval instead of clamping it, because the honest statement is
+"this calibration cannot support that level", not "uncertainty is zero".
+
+R2-04 is one disposition per advisory and **abstention as a first-class outcome**:
+`ELIGIBLE_FOR_REVIEW`, `HOLD`, `REFER_FOR_TREATMENT_AND_RETEST`, `ABSTAIN`. Reasons
+outrank everything, a covering hold outranks the advisory (`RULE_OR_HOLD_PRECEDENCE`),
+and a deadline inside the interval produces §27's sentence — *request a reviewer
+estimate* — rather than a number with a caveat underneath it. When it abstains its
+`interval` is `None`, never widened and never zero. `can_issue_authorization` is
+false in every record the module writes, and `next_task` is always something a person
+does.
+
+A12 is replayed as **33 named checks**: a new site, a new revision of an old site, a
+stale calibration, missing evidence and a deadline inside the interval each abstain
+with their own reason, while an authority-table row count before and after a
+supported advisory, four abstentions, a hold, a referral and two disagreements is
+**identical** — and `app/planning_study.py` imports no module that can write a status,
+which a test parses its import list to keep true. Both layers start `DISABLED` and
+switch independently; promotion needs a twelve-field packet, an independent reviewer
+and a passing evaluation, and runs `SHADOW` until field validation earns a
+`LIMITED_DISPLAY`. A reviewer's disagreement keeps both views and is never training
+truth; a **confirmed** rule violation disables the display until independent review
+(ADR 62).
+
+```bash
+python3 -m app.planning_study pr48                      # A12, refusals and all
+python3 -m app.planning_study layers                    # both layers, and why they are off
+python3 -m app.planning_study advisories --batch BAT-…
+python3 -m app.planning_study bound --cases 30          # 0.095, never zero
 ```
 
 ## Implementation — PR 46: G5 next project, what was delivered and what was earned
