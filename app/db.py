@@ -756,6 +756,7 @@ from .schema_pr38 import (PR38_COLUMNS, PR38_SCHEMA, PR38_SIGNER_KEYS_REBUILD)
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
+from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
 
 SCHEMA += PR24_SCHEMA
@@ -766,6 +767,7 @@ SCHEMA += PR32_SCHEMA
 SCHEMA += PR39_SCHEMA
 SCHEMA += PR40_SCHEMA
 SCHEMA += DECISION_RECORD_SCHEMA
+SCHEMA += DISCOVERY_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
 SCHEMA += PR38_SCHEMA
@@ -814,6 +816,8 @@ class Store:
         for table, columns in PR40_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR41_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in DISCOVERY_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR33_COLUMNS.items():
             self._ensure_columns(table, columns)

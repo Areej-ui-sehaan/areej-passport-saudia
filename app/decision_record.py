@@ -118,6 +118,9 @@ GATES = {
         # holder that speaks for the site legally.  Two signatures, two people.
         "signers": ("ehs_lead", "consent_holder"),
         "signer_kind": "party",
+        # G1's six facts live in a discovery record (PR-42); the gate cites it
+        # rather than accepting six words in its place.
+        "requires_refs": True,
         "accountable": "Site EHS lead and authorised legal reviewer",
         "items": ("current_holding_entity", "phase", "operative_instruments",
                   "exemption_basis", "receiver_mode", "accepted_reporting_route"),
@@ -836,9 +839,82 @@ def gate_definitions() -> dict:
     return {gate: {"gate": gate, **definition} for gate, definition in GATES.items()}
 
 
+def _resolve_evidence_items(store: Store, definition: dict, items, evidence_items,
+                            project_id) -> list:
+    """Turn each gate item into a reference, and refuse what cannot resolve."""
+    required = list(definition["items"])
+    supplied = [str(item).strip() for item in (items or []) if str(item).strip()]
+    if evidence_items is None:
+        if definition.get("requires_refs"):
+            raise validation(
+                "This gate's items must cite the records that prove them; a list "
+                "of item names is not evidence.",
+                code="GATE_EVIDENCE_UNRESOLVED", gate=definition["gate"],
+                required_items=required)
+        return []
+    resolved = []
+    seen = set()
+    for entry in evidence_items:
+        entry = entry if isinstance(entry, dict) else {}
+        item = str(entry.get("item") or "").strip()
+        if item not in required:
+            raise validation(
+                "The gate's evidence names an item this gate does not require.",
+                code="GATE_EVIDENCE_UNRECOGNISED", gate=definition["gate"],
+                unrecognised=[item])
+        ref = entry.get("ref")
+        if not ref:
+            raise validation(
+                "A gate item without a reference is a claim, not evidence.",
+                code="GATE_EVIDENCE_UNRESOLVED", gate=definition["gate"],
+                unresolved=[item])
+        seen.add(item)
+        resolved.append({"item": item, "ref": str(ref),
+                         "kind": entry.get("kind") or "record"})
+    missing = sorted(set(required) - seen)
+    if missing:
+        raise validation(
+            "The gate's evidence does not resolve every required item.",
+            code="GATE_EVIDENCE_INCOMPLETE", gate=definition["gate"],
+            missing=missing, required=required)
+    if definition["gate"] == "G1":
+        # G1's refs are discovery records: they must exist, be the project's
+        # current record, and carry every fact the gate is signed for.
+        from . import discovery
+        refs = {entry["ref"] for entry in resolved}
+        current_row = discovery._current_record_row(store, project_id)
+        current = current_row["id"] if current_row is not None else None
+        for ref in refs:
+            row = store.q1("SELECT * FROM discovery_records WHERE id=?", (ref,))
+            if row is None:
+                raise validation(
+                    "A G1 item cites a record that does not exist.",
+                    code="GATE_EVIDENCE_UNRESOLVED", gate="G1",
+                    unresolved=[ref])
+            if row["superseded_by"]:
+                raise validation(
+                    "A G1 item cites a discovery record that has been "
+                    "superseded; cite the current one.",
+                    code="GATE_EVIDENCE_STALE", gate="G1", record_id=ref,
+                    superseded_by=row["superseded_by"],
+                    current_record_id=current)
+            if current and ref != current:
+                raise validation(
+                    "A G1 item cites a record that is not the project's current "
+                    "discovery record.", code="GATE_EVIDENCE_STALE", gate="G1",
+                    record_id=ref, current_record_id=current)
+            record = discovery._record_with_instruments(store, row)
+            if record["missing_items"]:
+                raise validation(
+                    "The discovery record does not carry every fact G1 requires.",
+                    code="G1_EVIDENCE_INCOMPLETE_FIELDS", gate="G1",
+                    record_id=ref, missing=record["missing_items"])
+    return resolved
+
+
 def record_gate_evidence(store: Store, actor: Actor, *, release_ref, gate, items,
-                         evidence_ref, signer_role=None, case_batch_id=None,
-                         project_id=None, at=None) -> dict:
+                         evidence_ref, signer_role=None, evidence_items=None,
+                         case_batch_id=None, project_id=None, at=None) -> dict:
     """Record one gate's evidence, signed by the role accountable for it."""
     gate = str(gate or "").upper()
     if gate not in GATES:
@@ -862,6 +938,9 @@ def record_gate_evidence(store: Store, actor: Actor, *, release_ref, gate, items
         raise validation("The gate's evidence names items this gate does not "
                          "require.", code="GATE_EVIDENCE_UNRECOGNISED",
                          gate=gate, unrecognised=unknown)
+    resolved_items = _resolve_evidence_items(
+        store, {**definition, "gate": gate}, sorted(supplied), evidence_items,
+        project_id)
     existing = [dict(row) for row in store.q(
         "SELECT * FROM decision_release_gates WHERE release_ref=? AND gate=? "
         "ORDER BY recorded_at, rowid", (release_ref, gate))]
@@ -939,10 +1018,10 @@ def record_gate_evidence(store: Store, actor: Actor, *, release_ref, gate, items
         conn.execute(
             "INSERT INTO decision_release_gates(id,release_ref,gate,"
             "signer_person_id,signer_role,items_json,evidence_ref,state,"
-            "recorded_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            "recorded_at,evidence_items_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (gate_id, release_ref, gate, actor.person_id, role,
              json.dumps(sorted(supplied)), str(evidence_ref).strip(),
-             "RECORDED", iso_z(moment)))
+             "RECORDED", iso_z(moment), json.dumps(resolved_items)))
         store.append_event(
             conn, organisation_id=actor.acting_org_id, project_id=None,
             actor_person_id=actor.person_id, action="RELEASE_GATE_EVIDENCE_RECORDED",
@@ -953,6 +1032,7 @@ def record_gate_evidence(store: Store, actor: Actor, *, release_ref, gate, items
     return {"gate_id": gate_id, "release_ref": release_ref, "gate": gate,
             "name": definition["name"], "signer_person_id": actor.person_id,
             "signer_role": role, "items": sorted(supplied),
+            "evidence_items": resolved_items,
             "evidence_ref": str(evidence_ref).strip(), "state": "RECORDED",
             "recorded_at": iso_z(moment)}
 
@@ -1012,6 +1092,9 @@ def release_state(store: Store, actor: Actor, release_ref) -> dict:
             "unsigned_roles": unsigned_roles,
             "missing_items": missing_items,
             "evidence_refs": [row["evidence_ref"] for row in signed],
+            "evidence_items": [entry for row in signed
+                               for entry in json.loads(
+                                   row["evidence_items_json"] or "[]")],
             "recorded": bool(signed),
             "stale": stale,
             "satisfied": (bool(signed) and not missing_items and not stale
@@ -1201,7 +1284,21 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
     except ApiError as exc:
         elsewhere = exc.code
 
-    # 4. the gates, each signed by the accountable reviewer.
+    # 4. G1's six facts live in a discovery record; the gate cites that record.
+    from . import discovery
+    instrument_id = store.q1(
+        "SELECT id FROM instruments WHERE instrument_status!='cancelled' AND "
+        "superseded_by_instrument_id IS NULL ORDER BY id LIMIT 1")["id"]
+    channel_id = store.q1("SELECT id FROM field_channels WHERE purpose='records' "
+                          "ORDER BY id LIMIT 1")["id"]
+    discovery_record = discovery.record_discovery(
+        store, recorder, project_id=project_id, phase="PHASE-1",
+        holding_entity_org_id=DEV_ORG, basis_kind="INSTRUMENTS",
+        instrument_ids=[instrument_id], receiver_mode="RECEIVER_LETTER",
+        reporting_route="INDUSTRIAL_NETWORK",
+        reporting_route_channel_id=channel_id)
+
+    # 4b. the gates, each signed by the accountable reviewer.
     projects.set_party(store, actor, project_id, "ehs_lead", {
         "organisation_id": EPC_ORG,
         "delegation_ref": "Delegation roster DEMO-ROSTER-1 (fictional)"})
@@ -1221,6 +1318,12 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
         record_gate_evidence(store, _actor_for(store, person),
                              release_ref="REL-REPLAY", gate=gate,
                              items=list(GATES[gate]["items"]),
+                             evidence_items=(
+                                 [{"item": item,
+                                   "ref": discovery_record["record_id"],
+                                   "kind": "discovery_record"}
+                                  for item in GATES[gate]["items"]]
+                                 if gate == "G1" else None),
                              evidence_ref=f"{gate}-evidence (fictional)",
                              signer_role=role, project_id=project_id)
     ready = release_state(store, actor, "REL-REPLAY")

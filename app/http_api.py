@@ -431,6 +431,10 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/releases/{release_ref}", self.release_state)
         r("POST", "/v1/releases/{release_ref}/triggers",
           self.record_release_trigger)
+        r("POST", "/v1/projects/{project_id}/discovery", self.record_discovery)
+        r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
+        r("GET", "/v1/projects/{project_id}/discovery/g1",
+          self.discovery_g1_evidence)
         r("GET", "/v1/projects/{project_id}/structure-template",
           self.structure_template)
         r("POST", "/v1/projects/from-template", self.create_from_template)
@@ -599,7 +603,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-41", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-42", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
