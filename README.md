@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1514 automated tests
+python3 -m unittest discover -s tests -v          # 1581 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,42 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 47: the release meeting, one summary and both organisations
+
+[docs/pr-47.md](docs/pr-47.md) covers PRD **§30–31**: the release acceptance record
+— the artefact the five gates exist to feed, and the last thing between "G1–G5 can
+be signed" and "a release can be accepted". It is not prose. **A test pass is three
+artefacts that agree** — the visible result, the persisted events and an independent
+export, three different records, approved by somebody other than the person who ran
+it — because §29 says a screenshot alone is insufficient test evidence. **A failed
+test is never edited away**: a retest is a new row pointing at the failed one, so an
+incomplete or failed run stays visible (§31). **A waiver is a row with a class**, and
+the class belongs to the test, not to the request: false authority, lost stop
+information, exposed protected records and unrecoverable evidence cannot be waived
+into production, and the refusal quotes the PRD's sentence. A waivable failure still
+needs a compensating control, an owner who holds the role and an expiry, and it must
+appear in the summary as a known limitation with an owner and a review date — a
+waiver missing from the summary is a hidden limitation.
+
+The nine §31 fields are each checked: a build identifier that is not just the
+release, an **active** policy version, `IN-MH` and nothing else, the buyer's decision
+officer **and** the contractor's signatory as two people in two organisations, the
+gate signatures and test rows as the artefacts, a fallback plan and a future review
+date. The record refuses — in the PRD's order — while a gate is unsigned or stale, a
+test is unrecorded, a Severity 0 test failed, a failure is unwaived or a waiver
+expired, A14–A21 predate the last release trigger, or the matrix is incomplete. And
+§30's traceability table is computed rather than remembered: 40 requirement rows, 19
+acceptance tests, and the two research rows (A12, A13) marked as their own releases,
+never as pilot evidence. Both organisations receive the *same* summary — rendered
+from the record, byte-identical by test (ADR 61).
+
+```bash
+python3 -m app.release_acceptance pr47                    # refuse, run, waive, retest, sign
+python3 -m app.release_acceptance state --release REL-…
+python3 -m app.release_acceptance trace --release REL-…
+python3 -m app.release_acceptance summary --release REL-…
 ```
 
 ## Implementation — PR 46: G5 next project, what was delivered and what was earned

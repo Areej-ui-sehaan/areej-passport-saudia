@@ -214,3 +214,53 @@ def complete_shadow_observation(store: Store, project: str | None = None,
                               "ORDER BY id LIMIT 1", (project,))["id"]
     return shadow_observation.record_shadow_observation(
         store, actor(store, FARAH), project_id=project, batch_id=batch)
+
+
+def sign_release(store: Store, release: str, *, at=None) -> str:
+    """Sign G1–G5 for a release, citing the records the PR-41 replay built."""
+    import json
+
+    from app import decision_record as dr
+
+    pid = project_id(store)
+    signers = {"G1": [(FARAH, "ehs_lead"), (KABIR, "consent_holder")],
+               "G2": [(NIKHIL, "contractor_signatory"),
+                      (ASHA, "contractor_preparer")],
+               "G3": [(KABIR, "records_officer")],
+               "G4": [(FARAH, "org_admin"),
+                      (MEERA, "utility_decision_officer")],
+               "G5": [(MEERA, "utility_decision_officer"),
+                      (KABIR, "records_officer")]}
+    for gate, pairs in signers.items():
+        prior = store.q1(
+            "SELECT evidence_items_json FROM decision_release_gates WHERE "
+            "release_ref=? AND gate=? ORDER BY recorded_at DESC LIMIT 1",
+            (release if at is not None else "REL-REPLAY", gate))
+        if prior is None:
+            prior = store.q1(
+                "SELECT evidence_items_json FROM decision_release_gates WHERE "
+                "release_ref='REL-REPLAY' AND gate=? ORDER BY recorded_at DESC "
+                "LIMIT 1", (gate,))
+        items = json.loads(prior["evidence_items_json"]) if prior else None
+        for person, role in pairs:
+            dr.record_gate_evidence(
+                store, actor(store, person), release_ref=release, gate=gate,
+                items=list(dr.GATES[gate]["items"]), evidence_items=items,
+                evidence_ref=f"{gate}-evidence (fictional)", signer_role=role,
+                project_id=pid, at=at)
+    return release
+
+
+def signed_release(store: Store, release: str = "REL-ACCEPT") -> str:
+    """A release whose five gates G1–G5 have signed, with no trigger against it.
+
+    The records the gates cite come from the PR-41 replay (which builds one of
+    each); the signatures are re-made against this release so a test can hold a
+    signed release without inheriting the replay's NEW_STATE trigger.
+    """
+    import json
+
+    from app import decision_record as dr
+
+    dr.pr41_replay(store, actor(store, FARAH))
+    return sign_release(store, release)
