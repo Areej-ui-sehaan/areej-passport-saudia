@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1760 automated tests
+python3 -m unittest discover -s tests -v          # 1802 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -440,6 +440,35 @@ python3 -m app.advisory_inbox layers                   # layer 3 beside layer 2
 python3 -m app.advisory_inbox notices --site SITE-2
 python3 -m app.advisory_inbox episodes --site SITE-2   # R3-03's report
 python3 -m app.advisory_inbox feed --site SITE-2       # and three false flags
+```
+
+## Implementation — PR 50: the §29 acceptance suite, executed rather than described
+
+[docs/pr-50.md](docs/pr-50.md) covers PRD **§29**: the pilot's acceptance suite.
+PR-47 built the *register* — `release_acceptance.record_test` refuses a pass without
+three different artefact records and an approver who is not the performer. PR-50
+produces the evidence: `python3 -m app.acceptance_suite run` executes **A01–A07** on the
+B-047 fixture plus a second isolated organisation (`ORG-SECOND-DEMO`, its own
+preparer, its own records officer, its own project and batch) in a clean store per path,
+and keeps three artefacts per path — the rendered `/app/status` result, the
+`audit_events` slice compared to the expected events **in relative order**, and an
+independent `FULL` export verified offline with its per-dimension verdict. A path passes
+only when all three agree *and* every negative probe was refused with the code it was
+expected to be refused with; a dissent is recorded as `INCOMPLETE` with the dissenting
+artefact named, and an accepted negative is a `FAIL`. §29's required automation is split
+into the two tiers the PRD names — `SCHEMA`, `POLICY`, `UNIT_CONVERSION`,
+`CLOCK_BOUNDARY`, `AUTHORISATION` on every change; `CONTENTION` (two threads racing to
+seal, one submission), `REPLAY`, `FILE_INTEGRITY` (one changed byte fails the package)
+and `EXPORT` against the release candidate. The compatibility-fixture position is
+**reported per supported manifest version, gaps and all**, rather than asserted, and a
+run without automation is `INCOMPLETE` rather than a pass. `record_with_gate` hands the
+three refs to the PR-47 register without waiving its rules.
+
+```bash
+python3 -m app.acceptance_suite run                    # seven paths + both tiers
+python3 -m app.acceptance_suite run --paths A01,A02 --json
+python3 -m app.acceptance_suite run --tier RELEASE_CANDIDATE
+python3 -m app.acceptance_suite report --run RUN-...
 ```
 
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
