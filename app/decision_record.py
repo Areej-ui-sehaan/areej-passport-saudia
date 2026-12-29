@@ -129,6 +129,10 @@ GATES = {
         "name": "core workflow",
         "signers": ("contractor_signatory", "contractor_preparer"),
         "signer_kind": "app_role",
+        # G2's eight items are executed artefacts (PR-43): a workflow record
+        # carries A14–A18's results, the mapping set, the date tests and the
+        # reconciliation, and the gate cites it.
+        "requires_refs": True,
         "accountable": "Product and engineering leads",
         "items": ("a14_result", "a15_result", "a16_result", "a17_result",
                   "a18_result", "field_mappings", "effective_date_tests",
@@ -839,6 +843,14 @@ def gate_definitions() -> dict:
     return {gate: {"gate": gate, **definition} for gate, definition in GATES.items()}
 
 
+#: Gates whose items cite a record rather than a bare item name.  The table is
+#: the one the record lives in; the module is the one that knows how to read it.
+_REF_GATE_SOURCES = {
+    "G1": {"table": "discovery_records", "module": "discovery"},
+    "G2": {"table": "workflow_records", "module": "workflow"},
+}
+
+
 def _resolve_evidence_items(store: Store, definition: dict, items, evidence_items,
                             project_id) -> list:
     """Turn each gate item into a reference, and refuse what cannot resolve."""
@@ -877,38 +889,51 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
             "The gate's evidence does not resolve every required item.",
             code="GATE_EVIDENCE_INCOMPLETE", gate=definition["gate"],
             missing=missing, required=required)
-    if definition["gate"] == "G1":
-        # G1's refs are discovery records: they must exist, be the project's
-        # current record, and carry every fact the gate is signed for.
-        from . import discovery
-        refs = {entry["ref"] for entry in resolved}
-        current_row = discovery._current_record_row(store, project_id)
+    spec = _REF_GATE_SOURCES.get(definition["gate"])
+    if spec is not None:
+        # A gate whose items are facts cites records: they must exist, be the
+        # project's current record, and still carry every fact the gate attests.
+        from . import discovery, workflow
+        module = discovery if spec["module"] == "discovery" else workflow
+        refs = sorted({entry["ref"] for entry in resolved})
+        current_row = module._current_record_row(store, project_id)
         current = current_row["id"] if current_row is not None else None
         for ref in refs:
-            row = store.q1("SELECT * FROM discovery_records WHERE id=?", (ref,))
+            row = store.q1("SELECT * FROM %s WHERE id=?" % spec["table"], (ref,))
             if row is None:
                 raise validation(
-                    "A G1 item cites a record that does not exist.",
-                    code="GATE_EVIDENCE_UNRESOLVED", gate="G1",
-                    unresolved=[ref])
+                    "A %s item cites a record that does not exist."
+                    % definition["gate"], code="GATE_EVIDENCE_UNRESOLVED",
+                    gate=definition["gate"], unresolved=[ref])
             if row["superseded_by"]:
                 raise validation(
-                    "A G1 item cites a discovery record that has been "
-                    "superseded; cite the current one.",
-                    code="GATE_EVIDENCE_STALE", gate="G1", record_id=ref,
-                    superseded_by=row["superseded_by"],
+                    "A %s item cites a record that has been superseded; cite the "
+                    "current one." % definition["gate"],
+                    code="GATE_EVIDENCE_STALE", gate=definition["gate"],
+                    record_id=ref, superseded_by=row["superseded_by"],
                     current_record_id=current)
             if current and ref != current:
                 raise validation(
-                    "A G1 item cites a record that is not the project's current "
-                    "discovery record.", code="GATE_EVIDENCE_STALE", gate="G1",
+                    "A %s item cites a record that is not the project's current "
+                    "record." % definition["gate"],
+                    code="GATE_EVIDENCE_STALE", gate=definition["gate"],
                     record_id=ref, current_record_id=current)
-            record = discovery._record_with_instruments(store, row)
-            if record["missing_items"]:
-                raise validation(
-                    "The discovery record does not carry every fact G1 requires.",
-                    code="G1_EVIDENCE_INCOMPLETE_FIELDS", gate="G1",
-                    record_id=ref, missing=record["missing_items"])
+            if definition["gate"] == "G1":
+                record = discovery._record_with_instruments(store, row)
+                if record["missing_items"]:
+                    raise validation(
+                        "The discovery record does not carry every fact G1 "
+                        "requires.", code="G1_EVIDENCE_INCOMPLETE_FIELDS",
+                        gate="G1", record_id=ref, missing=record["missing_items"])
+            else:
+                failing = json.loads(row["failing_items_json"] or "[]")
+                if failing:
+                    raise validation(
+                        "The core workflow record has failing items; a failed "
+                        "acceptance is work to do, not a result to sign.",
+                        code="G2_EVIDENCE_INCOMPLETE", gate="G2",
+                        record_id=ref, failing_items=failing,
+                        owners=list(definition["signers"]))
     return resolved
 
 
@@ -1298,6 +1323,40 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
         reporting_route="INDUSTRIAL_NETWORK",
         reporting_route_channel_id=channel_id)
 
+    # 4a2. G2's eight items are executed artefacts (PR-43); the gate cites the
+    # record that carries them.
+    from . import authority, workflow
+    profile_row = store.q1("SELECT id FROM authority_profiles WHERE project_id=?",
+                           (project_id,))
+    g2_version = authority.supersede_profile(
+        store, actor, profile_row["id"],
+        change_reason="PR-41 replay G2 version (fictional)")["versions"][-1]["id"]
+    g2_officer = _actor_for(store, MEERA)
+    g2_stream = "INDUSTRIAL_COMMISSIONING"
+    g2_instrument = authority.record_instrument(
+        store, g2_officer, profile_version_id=g2_version,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="CTO",
+        source_ref="Consent T-1 (fictional)", holder_org_id=EPC_ORG,
+        parcel_ref="PLOT-DEMO-9 (fictional, Rabale)", phase="PHASE-1",
+        point_ref="P-2", stream_category=g2_stream,
+        jurisdiction="IN-MH (fictional)", validity_mode="fixed",
+        printed_valid_from="2026-01-01", printed_valid_to="2027-12-31")
+    for obligation in ("site", "network", "destination"):
+        authority.record_finding(
+            store, g2_officer, profile_version_id=g2_version,
+            decision="satisfied", obligation=obligation,
+            basis_ref=f"{obligation} basis (fictional)",
+            instrument_id=g2_instrument["id"], phase="PHASE-1",
+            point_ref="P-2", stream_category=g2_stream)
+    mapping = workflow.record_field_mapping_set(
+        store, recorder, project_id=project_id, source_system="site-logger",
+        purpose="passport",
+        entries=[{"source_field": f"col_{name}", "canonical_field": name,
+                  "transform": "identity"}
+                 for name in workflow.CANONICAL_FIELDS["passport"]])
+    workflow_record = workflow.record_core_workflow(
+        store, recorder, project_id=project_id, batch_id=batch_id)
+
     # 4b. the gates, each signed by the accountable reviewer.
     projects.set_party(store, actor, project_id, "ehs_lead", {
         "organisation_id": EPC_ORG,
@@ -1323,7 +1382,12 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
                                    "ref": discovery_record["record_id"],
                                    "kind": "discovery_record"}
                                   for item in GATES[gate]["items"]]
-                                 if gate == "G1" else None),
+                                 if gate == "G1" else
+                                 [{"item": item,
+                                   "ref": workflow_record["record_id"],
+                                   "kind": "workflow_record"}
+                                  for item in GATES[gate]["items"]]
+                                 if gate == "G2" else None),
                              evidence_ref=f"{gate}-evidence (fictional)",
                              signer_role=role, project_id=project_id)
     ready = release_state(store, actor, "REL-REPLAY")

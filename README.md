@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1317 automated tests
+python3 -m unittest discover -s tests -v          # 1372 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,43 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 43: G2 core workflow, the executed result
+
+[docs/pr-43.md](docs/pr-43.md) covers the PRD's **G2, core workflow** row. Its
+eight items are not facts to look up — they are things that run — so all eight are
+executed against the case and the record carries what they found:
+**A14** instrument validity and scope, **A15** the three obligations per stream,
+**A16** grouping, units and every stored reporting window recomputed, **A17**
+custody and destination proof, **A18** scan, review and laboratory recognition.
+A verdict is `PASS`, `FAIL`, or `NOTHING_TO_CHECK` — and the third is not a pass:
+a case with no evidence files lists `a18_result` under `nothing_checked`, so a
+signature never implies a laboratory was examined
+(`POST /v1/projects/{id}/workflow`, `GET …/workflow/g2`).
+
+**Field mappings** declare source→canonical with a transform from a closed list
+and their **coverage is computed** — a required field with no source is
+`missing`, two sources for one field is `MAPPING_TARGET_DUPLICATE`. The
+**effective-date tests** run against real boundaries: printed validity inclusive
+at both ends, gone the day after, local midnight for the reporting day, half-open
+windows, and a determination or a cancellation recorded as *skipped with its
+reason* rather than asserted either way. The **reconciliation** compares two
+routes that can disagree — the consignment column summed by hand against the
+balance arithmetic — and reports the custody module's bucket split only as
+reported, not relied upon, because that identity holds by construction
+(ADR 57).
+
+G2 sets `requires_refs`: a signature on item names alone is
+`GATE_EVIDENCE_UNRESOLVED`, a failing record is `G2_EVIDENCE_INCOMPLETE` naming
+the items and the roles who own them, and a superseded record is
+`GATE_EVIDENCE_STALE` with the current one named.
+
+```bash
+python3 -m app.workflow pr43                       # the results, the refusal, the repair
+python3 -m app.workflow snapshot --project PRJ-…
+python3 -m app.workflow g2 --project PRJ-…
+python3 -m app.workflow reconcile --batch BAT-…
 ```
 
 ## Implementation — PR 42: G1 discovery, the record the gate is signed against
