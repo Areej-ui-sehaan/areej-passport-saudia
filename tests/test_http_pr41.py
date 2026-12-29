@@ -12,6 +12,7 @@ import unittest
 from app import decision_record as dr, discovery, projects
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       UTIL_ORG)
+from tests.support import complete_workflow
 from tests.test_http_pr24 import Pr24HttpFixture
 
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
@@ -47,6 +48,11 @@ class Pr41HttpFixture(Pr24HttpFixture):
             reporting_route_channel_id=self.store.q1(
                 "SELECT id FROM field_channels WHERE purpose='records' "
                 "ORDER BY id LIMIT 1")["id"])
+        # G2 cites a core workflow record (PR-43).
+        self.workflow = complete_workflow(
+            self.store, self.pid,
+            self.store.q1("SELECT id FROM batches WHERE project_id=? ORDER BY id "
+                          "LIMIT 1", (self.pid,))["id"])
 
     def post_row(self, **kw):
         body = {"obligation": "site", "legal_entity_org_id": DEV_ORG,
@@ -74,6 +80,11 @@ class Pr41HttpFixture(Pr24HttpFixture):
                 {"item": item, "ref": self.discovery["record_id"],
                  "kind": "discovery_record"}
                 for item in dr.GATES["G1"]["items"]]
+        if gate == "G2":
+            body["evidence_items"] = [
+                {"item": item, "ref": self.workflow["record_id"],
+                 "kind": "workflow_record"}
+                for item in dr.GATES["G2"]["items"]]
         body.update(kw)
         return self.call(
             "POST", f"/v1/releases/REL-HTTP/gates/{gate}/evidence", body,
