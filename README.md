@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1185 automated tests
+python3 -m unittest discover -s tests -v          # 1220 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -316,21 +316,48 @@ python3 -m app.incidents qualify INC-… --state NOT_QUALIFYING --ref "…"
 ## Implementation — PR 40: Field comprehension (receipt, disconnection, participation)
 
 [docs/pr-40.md](docs/pr-40.md) describes PRD §11's field row and A21. The receipt
-a phone shows at a gate is now a data response — every string in `en-IN` or
-`mr-IN` (no silent per-key fallback, `LOCALE_UNSUPPORTED` instead), the case's
-status and basis, the duty contact from the operations roster, and the official
-channels with the reference that makes each one official. Permission is the one
-thing that must not survive a disconnection: `permission_indicators` is non-empty
-only when the status computation names an authority on file **and** the reader is
-online, and offline the receipt says so in the reader's language while keeping
-the duty contact, because the contact did not come from the network.
-`/app/field` is the seventh audited core path (196 checks, `role="status"` with
-`aria-live`, a labelled language selector, a connection fieldset, a captioned
-channel table). Participation is computed from acts — `jointly_signed` requires a
-sealed revision and a verified decision on exactly that revision — and an
-uploaded receiver letter moves no count (`uploads_do_not_count: true`, tested by
-inserting one and requiring the counts to be unchanged)
-([docs/pr-40.md](docs/pr-40.md), ADR 44).
+a phone shows at a gate is a data response: every string in `en-IN` or `mr-IN`
+(no silent per-key fallback, `LOCALE_UNSUPPORTED` with the allowed list instead),
+the case's status and basis, the duty contact from the operations roster, and the
+official channels with the issuer, reference, version and date that make each one
+official. `GET /v1/field/catalogue` reports whether every locale can render the
+whole screen, key by key, so "Marathi" cannot quietly mean "Marathi with three
+English labels"; the test also requires each Marathi value to be in Devanagari
+*and* different from the English one.
+
+Permission is the one thing that must not survive a disconnection, and A21 went
+further than an empty indicator list: the status itself reads as permission. So
+offline the receipt keeps the value as a **record** and strips every mark of
+currency — `permission_indicators == []`, `permission_withheld` in the reader's
+language, `status_state: "RECORDED_ONLY"`, `status_is_current: false`,
+`withdrawn_offline` naming what the disconnection took away — while
+`POST /v1/field/bundles` issues what the device *was* given: a digest-pinned
+payload with no `permission_indicators`, no `permission_withheld` and no `status`
+key at all, only `recorded_status` and `status_as_recorded_at`. An expired or
+altered bundle is refused by `verify` rather than downgraded, and
+`CACHE_CONTRACT` publishes both halves of the rule. `find_contact(store, at=…)`
+threads the instant through to the roster (a lookup that means "now" answers
+differently at 09:00 and 02:00), and outside staffed hours the answer is the next
+window that opens, in that contact's own zone, then the uncovered duty groups,
+then the official channel — so the receipt can report `available: false` and
+still hand the user somebody to call. `/app/field` is the seventh audited core
+path (196 checks) and prints the recorded-only label and the next staffed window.
+
+Participation is computed from acts — `jointly_signed` requires a sealed revision
+and a verified **authorisation** whose `revision_id` is exactly that revision —
+and an uploaded receiver letter is not merely uncounted but *named* in
+`excluded_artefacts` (`counted: false`, with a reason), which is the difference
+between an absence and an answer. `GET /v1/projects/{id}/participation` reports
+performance **by mode** (`cases`, `share`, `median_hours_seal_to_decision`,
+`measured_cases`, `needs_external_action`, `slowest_mode`), with `null` rather
+than `0` where nothing was measured, because a count is not a rate
+([docs/pr-40.md](docs/pr-40.md), ADR 54).
+
+```bash
+python3 -m app.field a21         # the acceptance replayed as fifteen named checks
+python3 -m app.field locales     # per-locale completeness of the screen
+python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
 
 ## §01 / §14 conformance: the withdrawal record and the supersession chain
 

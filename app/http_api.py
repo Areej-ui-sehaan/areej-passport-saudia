@@ -399,11 +399,17 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # PR-40 field comprehension (PRD 11 / A21): the receipt in the reader's
         # language, the offline rendering, official channels and participation.
         r("GET", "/v1/field/locales", self.field_locales)
+        r("GET", "/v1/field/catalogue", self.field_catalogue)
         r("GET", "/v1/field/receipts/{batch_id}", self.field_receipt)
         r("GET", "/v1/field/channels", self.list_field_channels)
         r("POST", "/v1/field/channels", self.declare_field_channel)
         r("GET", "/v1/projects/{project_id}/participation",
           self.project_participation)
+        r("GET", "/v1/projects/{project_id}/participation/performance",
+          self.project_participation_performance)
+        r("POST", "/v1/field/bundles", self.issue_field_bundle)
+        r("POST", "/v1/field/bundles/{bundle_id}/verify",
+          self.verify_field_bundle)
         # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
         # roster, tested fallbacks and the alarm that blocks new reliance.
         r("GET", "/v1/operations/checks", self.operations_checks)
