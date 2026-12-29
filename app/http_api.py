@@ -36,6 +36,7 @@ from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
 from .http_next_project import NextProjectHandlers
+from .http_advisory_inbox import AdvisoryInboxHandlers
 from .http_planning_study import PlanningStudyHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
@@ -57,7 +58,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
-             PlanningStudyHandlers):
+             PlanningStudyHandlers, AdvisoryInboxHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -479,6 +480,32 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/planning-advisories/{advisory_id}/disagreement",
           self.record_advisory_disagreement)
         r("GET", "/v1/planning-advisories/bound", self.rare_event_bound)
+        # PR-49 (§28 / R3-01…R3-03): layer 3, the reviewed aggregate advisory
+        # inbox.  It routes information and measures its own usefulness; it never
+        # touches a status, a hold or a passport check.
+        r("GET", "/v1/advisory-inbox/layers", self.inbox_layers)
+        r("POST", "/v1/advisory-inbox/promote", self.promote_inbox)
+        r("POST", "/v1/advisory-inbox/disable", self.disable_inbox)
+        r("POST", "/v1/advisory-inbox/sources", self.register_advisory_source)
+        r("GET", "/v1/advisory-inbox/sources", self.list_advisory_sources)
+        r("POST", "/v1/advisory-inbox/sources/{source_id}/revoke",
+          self.revoke_advisory_source)
+        r("POST", "/v1/advisories", self.ingest_advisory)
+        r("GET", "/v1/advisories", self.list_advisories)
+        r("GET", "/v1/advisories/{notice_id}", self.get_advisory)
+        r("POST", "/v1/advisories/{notice_id}/withdraw", self.withdraw_advisory)
+        r("GET", "/v1/advisories/{notice_id}/delivery", self.advisory_delivery)
+        r("POST", "/v1/advisories/{notice_id}/route", self.route_advisory)
+        r("POST", "/v1/advisory-routes/{route_id}/deliver", self.deliver_route)
+        r("POST", "/v1/advisory-routes/{route_id}/acknowledge",
+          self.acknowledge_route)
+        r("POST", "/v1/advisory-routes/{route_id}/resolve", self.resolve_route)
+        r("POST", "/v1/advisory-routes/{route_id}/repeat", self.repeat_alert)
+        r("POST", "/v1/advisories/{notice_id}/links", self.link_advisory)
+        r("GET", "/v1/advisories/{notice_id}/related-cases", self.related_cases)
+        r("POST", "/v1/advisory-inbox/episodes", self.record_episode)
+        r("GET", "/v1/advisory-inbox/report", self.inbox_report)
+        r("GET", "/v1/advisory-inbox/feed", self.feed_state)
         r("GET", "/v1/releases/{release_ref}/trace",
           self.acceptance_traceability)
         r("POST", "/v1/releases/{release_ref}/waivers",
@@ -700,7 +727,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-48", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-49", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
