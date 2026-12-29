@@ -36,6 +36,7 @@ from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
 from .http_next_project import NextProjectHandlers
+from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
 from .http_workflow import WorkflowHandlers
@@ -54,7 +55,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
-             NextProjectHandlers):
+             NextProjectHandlers, ReleaseAcceptanceHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -437,6 +438,29 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/releases/{release_ref}", self.release_state)
         r("POST", "/v1/releases/{release_ref}/triggers",
           self.record_release_trigger)
+        # PR-47 (§30–31): the release acceptance record — the tests behind it,
+        # the waivers that cover what failed, the traceability table, and the
+        # summary both organisations receive.
+        r("POST", "/v1/releases/{release_ref}/tests",
+          self.record_acceptance_test)
+        r("GET", "/v1/releases/{release_ref}/tests",
+          self.list_acceptance_tests)
+        r("GET", "/v1/releases/{release_ref}/acceptance/state",
+          self.acceptance_state)
+        r("POST", "/v1/releases/{release_ref}/acceptance",
+          self.record_acceptance)
+        r("GET", "/v1/releases/{release_ref}/acceptance",
+          self.acceptance_record)
+        r("GET", "/v1/releases/{release_ref}/acceptance/summary",
+          self.acceptance_summary)
+        r("GET", "/v1/releases/{release_ref}/trace",
+          self.acceptance_traceability)
+        r("POST", "/v1/releases/{release_ref}/waivers",
+          self.grant_acceptance_waiver)
+        r("GET", "/v1/releases/{release_ref}/waivers",
+          self.list_acceptance_waivers)
+        r("POST", "/v1/releases/{release_ref}/waivers/{waiver_id}/withdraw",
+          self.withdraw_acceptance_waiver)
         r("POST", "/v1/projects/{project_id}/discovery", self.record_discovery)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
@@ -650,7 +674,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-46", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-47", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
