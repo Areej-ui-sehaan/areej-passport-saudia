@@ -182,15 +182,19 @@ class TestTransportA17(Pr2Fixture):
 
     def test_a17_full_reconciliation_to_700_litres(self):
         route1 = self._dispatch("D-ROUTE1", "4.5 kL")
+        # PR-36: the accepted portion closes a trip only with the receiver's own
+        # record, so each receipt names its source document.
         transport.record_receipt(self.store, self.recipient,
                                  consignment_id=route1["id"],
                                  receipt_ref="RCPT-R1",
-                                 accepted_litres_raw="4.5 kL")
+                                 accepted_litres_raw="4.5 kL",
+                                 source="Network receiving log NR-1 (fictional)")
         route2 = self._dispatch("D-7", "7 kL")
         out = transport.record_receipt(
             self.store, self.recipient, consignment_id=route2["id"],
             receipt_ref="RCPT-D7", accepted_litres_raw="6.8 kL",
-            returned_litres_raw="0.2 kL")
+            returned_litres_raw="0.2 kL",
+            source="Receiving slip RS-7 (fictional)")
         recon = out["reconciliation"]
         self.assertEqual(recon["status"], "reconciled")
         self.assertEqual(recon["site_balance_litres"], "700")
@@ -203,12 +207,14 @@ class TestTransportA17(Pr2Fixture):
                                  consignment_id=cons["id"],
                                  receipt_ref="RCPT-1",
                                  accepted_litres_raw="6.8 kL",
-                                 returned_litres_raw="0.2 kL")
+                                 returned_litres_raw="0.2 kL",
+                                 source="Receiving slip RS-1 (fictional)")
         dup = transport.record_receipt(self.store, self.recipient,
                                        consignment_id=cons["id"],
                                        receipt_ref="RCPT-1",
                                        accepted_litres_raw="6.8 kL",
-                                       returned_litres_raw="0.2 kL")
+                                       returned_litres_raw="0.2 kL",
+                                       source="Receiving slip RS-1 (fictional)")
         self.assertTrue(dup["duplicate"])
         self.assertEqual(dup["reconciliation"]["total_accepted_litres"], "6800")
         with self.assertRaises(ApiError) as ctx:
@@ -239,7 +245,8 @@ class TestTransportA17(Pr2Fixture):
                                  consignment_id=cons["id"],
                                  receipt_ref="RCPT-1",
                                  accepted_litres_raw="6.8 kL",
-                                 returned_litres_raw="0.2 kL")
+                                 returned_litres_raw="0.2 kL",
+                                 source="Receiving slip RS-1 (fictional)")
         before = transport.reconcile_batch(self.store, self.preparer,
                                            self.batch["id"])
         transport.record_waste_document(self.store, self.preparer,

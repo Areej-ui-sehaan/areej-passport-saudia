@@ -178,8 +178,43 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
         "SELECT * FROM decisions WHERE revision_id IN (SELECT id FROM batch_revisions "
         "WHERE batch_id=?) AND revision_id<>? ORDER BY created_at, rowid",
         (batch_id, selected_revision_id or ""))]
-    verified = [d for d in decisions if d["verification_status"] == "verified"]
+    # PRD §14: "a later decision references the previous one and carries its
+    # own authority".  A decision that a later one names as superseded stops
+    # carrying the case; the chain (previous → successor) stays in the record.
+    superseded_ids = {d.get("supersedes_decision_id")
+                      for d in decisions + other_decisions
+                      if d.get("supersedes_decision_id")}
+    successor_of = {d["supersedes_decision_id"]: d["id"]
+                    for d in decisions + other_decisions
+                    if d.get("supersedes_decision_id")}
+    # The successor may sit on a newer revision of the same batch, so the chain
+    # is read across the batch's revisions, not just the selected one.
+    superseded_decisions = [d for d in decisions + other_decisions
+                            if d["id"] in superseded_ids]
+    for d in superseded_decisions:
+        d["_superseded_by"] = successor_of.get(d["id"])
+    verified = [d for d in decisions if d["verification_status"] == "verified"
+                and d["id"] not in superseded_ids]
+    # §01/§14: a withdrawal is its own signed record and the only thing that
+    # un-seats an authorisation.  Only a *verified* withdrawal counts, so an
+    # unverified claim about an issuer's act changes nothing.
+    withdrawals = [dict(r) for r in store.q(
+        "SELECT * FROM decision_withdrawals WHERE revision_id=? AND "
+        "verification_status='verified' ORDER BY created_at, rowid",
+        (selected_revision_id,))] if selected_revision_id else []
+    withdrawn_ids = {w["decision_id"]: w for w in withdrawals}
     auth_decisions = [d for d in verified if d.get("is_authorisation")]
+    withdrawn_auth = [d for d in auth_decisions if d["id"] in withdrawn_ids]
+    auth_decisions = [d for d in auth_decisions if d["id"] not in withdrawn_ids]
+    for d in withdrawn_auth:
+        w = withdrawn_ids[d["id"]]
+        review.append(_reason(
+            "EXTERNAL_AUTHORISATION_WITHDRAWN",
+            "The issuing authority has withdrawn this authorisation; a fresh "
+            "basis must be recorded before the case can be relied upon.",
+            decision_id=d["id"], withdrawal_id=w["id"],
+            withdrawal_ref=w["withdrawal_ref"],
+            effective_from=w["effective_from"]))
     refusal_decisions = [d for d in verified
                          if d["intent"] in {"REFUSAL", "DIVERSION"}]
     # A later verified authorisation supersedes an earlier refusal/diversion.
@@ -422,6 +457,9 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
         "covering_holds": [h["id"] for h in covering],
         "decisions": {"applicable_authorisations": [d["id"] for d in applicable_auth],
                       "refusals_or_diversions": [d["id"] for d in live_refusals],
+                      "superseded": [{"decision_id": d["id"],
+                                      "superseded_by": d.get("_superseded_by")}
+                                     for d in superseded_decisions],
                       "selected_decision_id": selected_decision["id"] if selected_decision else None},
         "authorised_litres": litres_to_str(cap_litres) if cap_litres is not None else None,
         "covered_litres": litres_to_str(covered_litres),

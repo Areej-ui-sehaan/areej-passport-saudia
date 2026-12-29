@@ -117,7 +117,8 @@ def seed_demo(store: Store) -> dict:
           "export_build", "export_verify", "retention_admin",
           "disclosure_review", "exit_deliver", "verifier_admin"]),
         (MEERA, "utility_decision_officer",
-         ["search", "finding_record", "assessment_run", "instrument_record",
+         ["search", "finding_record", "finding_verify", "assessment_run",
+          "instrument_record",
           "checks_run", "exception_record", "review_assign", "review_question",
           "decision_record", "decision_verify", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse",
@@ -131,6 +132,7 @@ def seed_demo(store: Store) -> dict:
           "disclosure_review", "exit_deliver", "verifier_admin"]),
         (KABIR, "records_officer",
          ["search", "export_metadata", "evidence_verify", "checks_run",
+          "finding_verify",
           "decision_verify", "policy_approve", "restricted_disclosure_access",
           "native_evidence_record",
           "native_evidence_verify", "hold_report", "hold_confirm", "hold_release",
@@ -180,6 +182,35 @@ def seed_demo(store: Store) -> dict:
                                   phase="PHASE-1", point_ref="P-2",
                                   stream_category="DOMESTIC_SEWAGE", verified=True)
     officer = actor_for(MEERA)
+    # PR-34 fixture: the three kinds of support, kept apart and none of them
+    # treated as an acceptance on its own.
+    #   * a standing basis that is recorded but not verified;
+    #   * an event-specific decision for one fictional event;
+    #   * an inapplicability recorded by the reviewer but not yet verified.
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="standing_basis", obligation="destination",
+                                  issuer_ref="CETP operator (fictional)",
+                                  source_ref="Standing acceptance of a stream class "
+                                             "(fictional), not yet verified",
+                                  point_ref="P-2",
+                                  stream_category="INDUSTRIAL_COMMISSIONING",
+                                  verified=False)
+    authority.record_evidence_doc(store, reviewer, profile_version_id=version_id,
+                                  kind="event_decision", obligation="destination",
+                                  issuer_ref="CETP operator (fictional)",
+                                  source_ref="Event acceptance EVT-DEMO-1 (fictional)",
+                                  point_ref="P-2",
+                                  stream_category="INDUSTRIAL_COMMISSIONING",
+                                  event_ref="EVT-DEMO-1 (fictional)",
+                                  event_class="COMMISSIONING_DISCHARGE",
+                                  event_outcome="accepted", verified=True)
+    authority.record_finding(store, officer, profile_version_id=version_id,
+                             decision="verified_inapplicable", phase="PHASE-1",
+                             point_ref="P-2", stream_category="DOMESTIC_SEWAGE",
+                             basis_ref="Network obligation does not arise for the "
+                                       "domestic stream (fictional)",
+                             obligation="network")
+
     authority.record_finding(store, officer, profile_version_id=version_id,
                              decision="mismatch", instrument_id=dom["id"], phase="PHASE-1",
                              point_ref="P-2", stream_category="DOMESTIC_SEWAGE",
@@ -189,7 +220,57 @@ def seed_demo(store: Store) -> dict:
                                   kind="generic_continuing_validity_rule",
                                   source_ref="Generic continuing-validity note (fictional)",
                                   verified=True)
-    # Baseline assessment: must be REVIEW_REQUIRED (A15).
+
+    # --- A14 fixture (PR-33): an expired-looking historical order ------------
+    # The order reads 2019-2020 on its face.  A generic continuing-validity rule
+    # is on file and is *not* a scope determination: the order cannot be relied
+    # on until a reviewer records one, by document, against this instrument.
+    historic = authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="CTO",
+        source_ref="Consent O-1 (fictional), printed validity 2019-01-01 to 2020-12-31",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2019-01-01",
+        printed_valid_to="2020-12-31", jurisdiction="IN-MH (fictional)")
+    authority.record_finding(store, officer, profile_version_id=version_id,
+                             decision="satisfied", instrument_id=historic["id"],
+                             phase="PHASE-1", point_ref="P-2",
+                             stream_category="INDUSTRIAL_COMMISSIONING",
+                             basis_ref="O-1 clause 2 (fictional): industrial stream at P-2",
+                             obligation="site")
+    # The same issuer's renewal is under consideration and unresolved: an
+    # expired instrument in transition is not the same thing as an expiry a
+    # reviewer has determined to continue.
+    authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="CTO",
+        source_ref="Consent O-1 renewal application (fictional), pending",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2021-01-01",
+        printed_valid_to="2021-12-31", jurisdiction="IN-MH (fictional)",
+        transition_state="renewal_pending",
+        transition_ref="RENEWAL-O-1 (fictional)")
+
+    # An exemption is a species of instrument, not a hole in the record: it is
+    # scoped, printed and (here) cancelled by the issuer with a basis, so it can
+    # never quietly cover a dimension it was never meant to.
+    exempt = authority.record_instrument(
+        store, reviewer, profile_version_id=version_id,
+        issuer_ref="MPCB-style issuer (fictional)", instrument_type="EXEMPTION",
+        source_ref="Site exemption E-3 (fictional): commissioning-phase site works",
+        holder_org_id=EPC_ORG, parcel_ref="PLOT-DEMO-9 (fictional, Rabale)",
+        phase="PHASE-1", point_ref="P-2", stream_category="INDUSTRIAL_COMMISSIONING",
+        validity_mode="fixed", printed_valid_from="2026-01-01",
+        printed_valid_to="2026-06-30", jurisdiction="IN-MH (fictional)")
+    authority.cancel_instrument(
+        store, officer, exempt["id"],
+        basis_ref="MPCB-style cancellation letter C-3 (fictional)",
+        reason="The issuer cancelled the site exemption before use (fictional).")
+
+    # Baseline assessment: must be REVIEW_REQUIRED (A15) and must show the
+    # expired order as awaiting a determination, not as valid (A14).
     authority.evaluate(store, reviewer, profile_version_id=version_id,
                        stream_category="INDUSTRIAL_COMMISSIONING")
 
@@ -221,14 +302,17 @@ def seed_demo(store: Store) -> dict:
         declared_litres_raw="4.5 kL", movement_basis="Industrial network P-2 (fictional)")
     transport.record_receipt(store, officer, consignment_id=route1["id"],
                              receipt_ref="RCPT-NET-1 (fictional)",
-                             accepted_litres_raw="4.5 kL")
+                             accepted_litres_raw="4.5 kL",
+                             source="Network receiving log NR-1 (fictional)",
+                             observed_at="2026-10-07T09:20:00+05:30")
     route2 = transport.create_consignment(
         store, preparer, batch_id=batch["id"], dispatch_ref="D-7 (fictional)",
         declared_litres_raw="7 kL", movement_basis="Off-site route D-7 (fictional)")
     transport.record_receipt(store, officer, consignment_id=route2["id"],
                              receipt_ref="RCPT-D7 (fictional)",
                              accepted_litres_raw="6.8 kL",
-                             returned_litres_raw="0.2 kL")
+                             returned_litres_raw="0.2 kL",
+                             source="Receiving slip RS-7 (fictional)")
 
     # PR-3 fictional policy (Iteration 5): utility policy owner Meera creates;
     # independent approval by Rohan.  SUBMISSION rules gate sealing; COVERAGE
@@ -338,6 +422,8 @@ def seed_demo(store: Store) -> dict:
         store, officer, batch_id=batch["id"], definition_id=demo_definition["id"],
         revision_id=seed_rev, assignee_person_id=ROHAN, assignee_org_id=UTIL_ORG)
     _seed_operations(store)
+    _seed_pr39(store)
+    _seed_pr40(store)
     return _summary(store)
 
 
@@ -446,3 +532,85 @@ def _summary(store: Store) -> dict:
             "profile_id": profile["id"] if profile else None,
             "demo_batch_id": batch["id"] if batch else None,
             "fictional_fixture": "IN-MH-TTC-DEMO"}
+
+
+#: Log classes and the period each is kept, with the basis that fixes it
+#: (PR-39).  The days are fixtures: a pilot site replaces them with the
+#: period its own records officer determines.
+DEMO_LOG_OBLIGATIONS = [
+    ("security_log", 180, "Security log retention note SL-1 (fictional); the "
+                          "cyber-incident clock is CERT-In's six hours."),
+    ("access_log", 180, "Access log retention note AL-1 (fictional)."),
+    ("operations_log", 365, "Operations log retention note OL-1 (fictional)."),
+    ("notification_log", 365, "Notification log retention note NL-1 (fictional)."),
+    ("export_log", 365, "Export log retention note EL-1 (fictional)."),
+]
+
+#: DPDP provisions this pilot carries, with the commencement date that makes
+#: them apply.  One is deliberately not commenced: the console must show that
+#: state rather than assume the obligation.
+DEMO_PROVISIONS = [
+    ("dpdp.8.6", "Breach notification to the Data Protection Board",
+     "2025-11-13T00:00:00+05:30", "v1.0",
+     "Commencement notification extract DP-1 (fictional)."),
+    ("dpdp.16", "Cross-border transfer restrictions", None, "v1.0",
+     "Commencement schedule extract DP-2 (fictional); date not notified."),
+]
+
+
+def _seed_pr39(store: Store) -> None:
+    """Declared log retention and the DPDP commencement record (fictional)."""
+    if store.q1("SELECT id FROM log_retention_obligations LIMIT 1"):
+        return
+    now = now_iso()
+    # The retention notes predate the pilot: their effective date is a named
+    # past date so an incident noticed today resolves the version in force
+    # rather than a declaration written after the fact (PR-39).
+    effective = "2025-04-01T00:00:00+05:30"
+    with store.tx() as conn:
+        for log_class, days, basis in DEMO_LOG_OBLIGATIONS:
+            obligation_id = new_id("LRO")
+            conn.execute(
+                "INSERT INTO log_retention_obligations(id,log_class,days,"
+                "basis_ref,version,created_at) VALUES(?,?,?,?,1,?)",
+                (obligation_id, log_class, days, basis, now))
+            conn.execute(
+                "INSERT INTO log_retention_versions(id,log_class,days,basis_ref,"
+                "version,organisation_id,effective_from,declared_by_person,"
+                "created_at) VALUES(?,?,?,?,1,NULL,?,?,?)",
+                (new_id("LRV"), log_class, days, basis, effective,
+                 KABIR if "KABIR" in globals() else None, now))
+        for ref, title, commenced, version, basis in DEMO_PROVISIONS:
+            conn.execute(
+                "INSERT INTO data_protection_provisions(id,provision_ref,title,"
+                "commenced_on,version,basis_ref,supersedes_id,created_at) "
+                "VALUES(?,?,?,?,?,?,NULL,?)",
+                (new_id("DPP"), ref, title, commenced, version, basis, now))
+
+
+#: The channels a field user may actually use, with the reference that makes
+#: each one official (PR-40).  All references are fictional.
+DEMO_CHANNELS = [
+    ("decision", "portal", "State consent portal receipt procedure (fictional) "
+                           "PP-1", UTIL_ORG),
+    ("notification", "phone", "Duty line +91-22-0000-0100 (fictional)",
+     EPC_ORG),
+    ("notification", "formal_notice", "Written notice to the utility records "
+                                      "desk (fictional) WN-2", UTIL_ORG),
+    ("grievance", "email", "Grievance desk mailbox (fictional) GR-3", UTIL_ORG),
+    ("records", "portal", "Records request procedure (fictional) RR-4",
+     UTIL_ORG),
+]
+
+
+def _seed_pr40(store: Store) -> None:
+    """Official-channel references for the field surface (fictional)."""
+    if store.q1("SELECT id FROM field_channels LIMIT 1"):
+        return
+    now = now_iso()
+    with store.tx() as conn:
+        for purpose, channel, reference, org in DEMO_CHANNELS:
+            conn.execute(
+                "INSERT INTO field_channels(id,purpose,channel,reference,"
+                "issued_by_org,version,created_at) VALUES(?,?,?,?,?,1,?)",
+                (new_id("FCH"), purpose, channel, reference, org, now))

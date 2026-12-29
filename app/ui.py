@@ -40,6 +40,7 @@ CORE_PATHS = [
     ("/app/export", "Export"),
     ("/app/signing-review", "Review before signing"),
     ("/app/operations", "Operations"),
+    ("/app/field", "Field receipt"),
     ("/app/audit", "Conformance report"),
 ]
 
@@ -1263,6 +1264,181 @@ document.addEventListener("session-started", () => {
                 current="/app/operations", body=body, script=script)
 
 
+
+def render_field_page() -> str:
+    body = """
+<section aria-labelledby="field-h">
+  <h2 id="field-h">Receipt for the field</h2>
+  <p id="field-help" class="hint">A receipt is what a phone shows at the gate:
+  the case, the quantity, the status on record and who to call. It never
+  carries a permission of its own, and with no connection it drops every
+  indicator of current permission while keeping the duty contact.</p>
+  <form id="field-form" aria-describedby="field-help">
+    <label for="field-case">Case identifier
+      <span class="hint" id="field-case-help">The case whose receipt you need,
+      for example the identifier on the return screen.</span>
+    </label>
+    <input id="field-case" name="case" required aria-required="true"
+           aria-describedby="field-case-help">
+
+    <label for="field-locale">Language
+      <span class="hint" id="field-locale-help">Every word on the receipt is
+      written in the chosen language; nothing falls back to English silently.</span>
+    </label>
+    <select id="field-locale" name="locale" aria-describedby="field-locale-help">
+      <option value="en-IN">English (India)</option>
+      <option value="mr-IN">मराठी (Marathi)</option>
+    </select>
+
+    <fieldset>
+      <legend>Connection</legend>
+      <label for="field-offline"><input type="checkbox" id="field-offline"
+        name="offline" aria-describedby="field-offline-help"> This device has no
+        connection</label>
+      <p class="hint" id="field-offline-help">With no connection the receipt is
+      rendered from what the device already had: the status, the quantity, the
+      duty contact and the official channels — and no current permission.</p>
+    </fieldset>
+
+    <div class="row">
+      <button id="field-load" type="submit">Show the receipt</button>
+    </div>
+  </form>
+
+  <p id="status" class="status-region" role="status" aria-live="polite">No
+  receipt has been loaded yet.</p>
+
+  <section id="receipt" aria-labelledby="receipt-h" hidden>
+    <h2 id="receipt-h">Receipt</h2>
+    <p class="hint" id="receipt-disclaimer-hint">This receipt records evidence.
+    It does not grant permission to discharge water.</p>
+    <dl class="summary" id="receipt-summary" aria-describedby="receipt-disclaimer-hint">
+      <dt>Case</dt><dd id="receipt-case">—</dd>
+      <dt>Revision</dt><dd id="receipt-revision">—</dd>
+      <dt>Quantity</dt><dd id="receipt-quantity">—</dd>
+      <dt>Status on record</dt><dd id="receipt-leading">—</dd>
+      <dt>Basis on file</dt><dd id="receipt-basis">—</dd>
+      <dt>Connection</dt><dd id="receipt-connection">—</dd>
+    </dl>
+
+    <h3 id="permission-h">Current permission</h3>
+    <ul id="receipt-permission" aria-describedby="permission-h">
+      <li>Nothing is shown until a receipt is loaded.</li>
+    </ul>
+
+    <h3 id="contact-h">Duty contact</h3>
+    <ul id="receipt-contact" aria-describedby="contact-h">
+      <li>No contact is loaded yet.</li>
+    </ul>
+
+    <table id="receipt-channels">
+      <caption>Official channels for this site</caption>
+      <thead><tr><th scope="col">Purpose</th><th scope="col">Channel</th>
+        <th scope="col">Reference</th><th scope="col">Version and date</th></tr></thead>
+      <tbody><tr><td>—</td><td>—</td><td>Nothing is loaded yet.</td><td>—</td></tr></tbody>
+    </table>
+  </section>
+</section>
+"""
+    script = """
+function fill(selector, value) {
+  const node = $(selector);
+  if (node) { node.textContent = value === null || value === undefined || value === ""
+    ? "Not recorded" : String(value); }
+}
+
+async function loadReceipt(event) {
+  event.preventDefault();
+  const caseId = $("#field-case").value.trim();
+  if (!caseId) {
+    fail({code: "CASE_REQUIRED", message: "Enter the case identifier first.",
+          nextActions: []});
+    return;
+  }
+  const locale = $("#field-locale").value;
+  const offline = $("#field-offline").checked;
+  try {
+    const data = await api("/v1/field/receipts/" + encodeURIComponent(caseId) +
+      "?locale=" + encodeURIComponent(locale) +
+      "&online=" + (offline ? "false" : "true"));
+    $("#receipt").hidden = false;
+    fill("#receipt-case", data.batch_id);
+    fill("#receipt-revision", data.revision_no);
+    fill("#receipt-quantity", data.quantity_litres ? data.quantity_litres + " L" : "");
+    // A21: offline, the status is a record and the screen must say so — the
+    // value alone would read as permission to discharge.
+    fill("#receipt-leading", data.status_state === "RECORDED_ONLY"
+      ? data.strings.recorded_only_label + ": " + data.status : data.status);
+    fill("#receipt-basis", data.basis_label);
+    fill("#receipt-connection", data.stale ? data.strings.offline_notice
+                                           : "Connected");
+    $("#receipt-h").textContent = data.strings.receipt_title;
+    const permission = $("#receipt-permission");
+    permission.innerHTML = "";
+    if (data.permission_indicators.length) {
+      for (const item of data.permission_indicators) {
+        const li = document.createElement("li");
+        li.className = "status status--ok";
+        li.innerHTML = '<span aria-hidden="true">●</span> ' +
+          esc(item.label + ": " + item.basis);
+        permission.appendChild(li);
+      }
+    } else {
+      const li = document.createElement("li");
+      li.className = "status status--review";
+      li.innerHTML = '<span aria-hidden="true">▲</span> ' +
+        esc(data.permission_withheld || "No current permission is shown.");
+      permission.appendChild(li);
+    }
+    const contact = $("#receipt-contact");
+    contact.innerHTML = "";
+    const li = document.createElement("li");
+    if (data.duty_contact.available) {
+      li.textContent = data.strings.duty_contact_label + ": " +
+        data.duty_contact.group_label + " — " + data.duty_contact.channel +
+        " " + data.duty_contact.contact_ref;
+    } else if (data.duty_contact.next) {
+      // Nobody is staffed, but the user can still find someone: name the
+      // window rather than leaving the line empty.
+      li.textContent = data.strings.next_window_label + ": " +
+        data.duty_contact.next.opens_at_local + " — " +
+        data.duty_contact.next.contact.group_label + " " +
+        data.duty_contact.next.contact.channel + " " +
+        data.duty_contact.next.contact.contact_ref;
+    } else {
+      li.textContent = data.strings.no_duty_contact;
+    }
+    contact.appendChild(li);
+    const rows = data.official_channels.map((row) =>
+      '<tr><th scope="row">' + esc(row.purpose) + "</th><td>" +
+      esc(row.channel) + "</td><td>" + esc(row.reference) + "</td><td>" +
+      esc(row.version_label + " · " + row.checked_at) +
+      (row.stale ? " (" + esc(data.strings.channel_checked_label) +
+        " — stale)" : "") + "</td></tr>");
+    $("#receipt-channels tbody").innerHTML = rows.length ? rows.join("") :
+      '<tr><td>—</td><td>—</td><td>No channel is declared.</td><td>—</td></tr>';
+    announce((offline ? "OFFLINE " : "RECEIPT ") + data.strings.receipt_title +
+      " for case " + data.batch_id + ". " +
+      (data.permission_indicators.length
+        ? "A current permission is shown."
+        : "No current permission is shown."));
+  } catch (error) {
+    fail({code: error.code || "RECEIPT_FAILED",
+          message: error.message || "The receipt could not be loaded.",
+          nextActions: error.nextActions || []});
+  }
+}
+
+const form = $("#field-form");
+if (form) { form.addEventListener("submit", loadReceipt); }
+"""
+    return page(
+        title="Field receipt",
+        description="The receipt a phone shows, in the reader's language, with "
+                    "or without a connection.",
+        current="/app/field", body=body, script=script)
+
+
 PAGES = {
     "/app": render_index,
     "/app/return": render_return_page,
@@ -1270,4 +1446,5 @@ PAGES = {
     "/app/export": render_export_page,
     "/app/signing-review": render_signing_review_page,
     "/app/operations": render_operations_page,
+    "/app/field": render_field_page,
 }

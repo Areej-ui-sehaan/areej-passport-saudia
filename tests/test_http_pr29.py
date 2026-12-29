@@ -57,7 +57,7 @@ class TestWindowOverHttp(Pr29HttpFixture):
     def test_health_release_marker_is_pr_29(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-32")
+        self.assertEqual(body["release"], "pr-40")
 
     def test_declare_measure_record_and_close(self):
         status, window = self.open_window()

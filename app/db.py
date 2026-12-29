@@ -154,7 +154,20 @@ CREATE TABLE IF NOT EXISTS instruments (
         CHECK (instrument_status IN ('recorded','active','superseded','cancelled')),
     recorded_by TEXT NOT NULL,
     verified_at TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-33: the six scope dimensions.  Phase, point and stream are above;
+    -- jurisdiction, holder (holder_org_id) and parcel are the rest, plus the
+    -- link to the profile version that relied on the instrument.
+    jurisdiction TEXT NOT NULL DEFAULT '',
+    profile_version_id TEXT,
+    superseded_at TEXT,
+    superseded_by_instrument_id TEXT,
+    cancelled_at TEXT,
+    cancelled_by TEXT,
+    cancelled_basis_ref TEXT NOT NULL DEFAULT '',
+    cancellation_reason TEXT NOT NULL DEFAULT '',
+    transition_state TEXT NOT NULL DEFAULT 'none',
+    transition_ref TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS scope_findings (
     id TEXT PRIMARY KEY,
@@ -170,7 +183,12 @@ CREATE TABLE IF NOT EXISTS scope_findings (
     obligation TEXT NOT NULL DEFAULT '',
     reviewer_person_id TEXT NOT NULL,
     reviewer_grant_id TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-34: verified inapplicability needs a second officer.
+    verification_status TEXT NOT NULL DEFAULT 'recorded',
+    verified_by TEXT,
+    verified_at TEXT,
+    verification_note TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS evidence_docs (
     id TEXT PRIMARY KEY,
@@ -184,7 +202,15 @@ CREATE TABLE IF NOT EXISTS evidence_docs (
     verified INTEGER NOT NULL DEFAULT 0,
     verified_by TEXT,
     recorded_by TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- PR-34: what the document speaks to, and the event it decides.
+    obligation TEXT NOT NULL DEFAULT '',
+    event_ref TEXT NOT NULL DEFAULT '',
+    event_class TEXT NOT NULL DEFAULT '',
+    event_outcome TEXT NOT NULL DEFAULT '',
+    valid_from TEXT,
+    valid_to TEXT,
+    verified_at TEXT
 );
 CREATE TABLE IF NOT EXISTS route_assessments (
     id TEXT PRIMARY KEY,
@@ -625,6 +651,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     id TEXT PRIMARY KEY,
     revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
     submission_id TEXT,
+    -- PRD §14: a later decision references the previous one.  Nullable: the
+    -- first decision of a case references nothing.
+    supersedes_decision_id TEXT,
     intent TEXT NOT NULL CHECK (intent IN
         ('RECEIPT','REQUEST_CHANGES','REFUSAL','TREATMENT_RETEST','DIVERSION',
          'EXTERNAL_AUTHORISATION')),
@@ -648,6 +677,32 @@ CREATE TABLE IF NOT EXISTS decisions (
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+-- PRD §01/§14: "a signed passport can document a refusal, a withdrawal or an
+-- unresolved disagreement just as clearly as an authorisation" and "a later
+-- decision references the previous one and carries its own authority".  A
+-- withdrawal is therefore its own signed record: it names the decision it
+-- withdraws, the issuer that carried the original authority, and the evidence
+-- of the withdrawing act.  It is verified like any other external decision.
+CREATE TABLE IF NOT EXISTS decision_withdrawals (
+    id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL REFERENCES decisions(id),
+    revision_id TEXT NOT NULL REFERENCES batch_revisions(id),
+    issuer_org_id TEXT NOT NULL,
+    issuer_person_id TEXT,
+    recorder_person_id TEXT NOT NULL,
+    recorder_org_id TEXT NOT NULL,
+    withdrawal_ref TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    effective_from TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (verification_status IN ('pending','verified','rejected')),
+    verified_by_person TEXT,
+    verified_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_decision_withdrawals_decision
+    ON decision_withdrawals(decision_id);
 
 CREATE TABLE IF NOT EXISTS signed_artefacts (
     id TEXT PRIMARY KEY,
@@ -692,12 +747,26 @@ from .schema_pr25 import PR25_COLUMNS, PR25_SCHEMA
 from .schema_pr29 import PR29_COLUMNS, PR29_SCHEMA
 from .schema_pr30 import PR30_COLUMNS, PR30_SCHEMA
 from .schema_pr32 import PR32_COLUMNS, PR32_SCHEMA
+from .schema_pr33 import PR33_COLUMNS
+from .schema_pr34 import PR34_COLUMNS
+from .schema_pr35 import PR35_COLUMNS
+from .schema_pr36 import PR36_COLUMNS, PR36_SCHEMA
+from .schema_pr37 import PR37_COLUMNS, PR37_SCHEMA
+from .schema_pr38 import (PR38_COLUMNS, PR38_SCHEMA, PR38_SIGNER_KEYS_REBUILD)
+from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
+from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
+from .schema_pr41 import PR41_COLUMNS
 
 SCHEMA += PR24_SCHEMA
 SCHEMA += PR25_SCHEMA
 SCHEMA += PR29_SCHEMA
 SCHEMA += PR30_SCHEMA
 SCHEMA += PR32_SCHEMA
+SCHEMA += PR39_SCHEMA
+SCHEMA += PR40_SCHEMA
+SCHEMA += PR36_SCHEMA
+SCHEMA += PR37_SCHEMA
+SCHEMA += PR38_SCHEMA
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
 SCHEMA += PR07_SCHEMA
@@ -720,6 +789,7 @@ class Store:
             self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        self._rebuild_signer_keys()
         self._ensure_columns("batch_quantities", BATCH_QUANTITY_COLUMNS)
         self._ensure_columns("samples", SAMPLE_COLUMNS)
         self._ensure_columns("custody_handoffs", CUSTODY_HANDOFF_COLUMNS)
@@ -737,6 +807,40 @@ class Store:
             self._ensure_columns(table, columns)
         for table, columns in PR32_COLUMNS.items():
             self._ensure_columns(table, columns)
+        for table, columns in PR39_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR40_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR41_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR33_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR34_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR35_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR36_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR37_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR38_COLUMNS.items():
+            self._ensure_columns(table, columns)
+
+    def _rebuild_signer_keys(self):
+        """Drop `signer_keys`' UNIQUE(org_id, purpose) so a key can be rotated.
+
+        SQLite cannot alter a table constraint, so the table is rebuilt and every
+        row carried across unchanged.  No foreign key references `signer_keys`
+        (packages and timestamps store the key id as a plain column), so the
+        rebuild cannot orphan a row.  A no-op once the table is already rebuilt
+        and on a database created by this version.
+        """
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table'"
+                                " AND name='signer_keys'").fetchone()
+        if not row or "UNIQUE(org_id, purpose)" not in (row[0] or "").replace("\n", " "):
+            return
+        self.conn.executescript(PR38_SIGNER_KEYS_REBUILD)
+        self.conn.commit()
 
     def _ensure_columns(self, table, columns):
         """Additive, idempotent column migration (ADR 11).  ``table`` and

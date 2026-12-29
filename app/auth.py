@@ -62,14 +62,20 @@ ROLE_ACTIONS = {
                   # PR-24..PR-28 evidence access and disclosure.
                   "export_build", "export_verify", "retention_admin",
                   "disclosure_review", "exit_deliver", "verifier_admin",
+                  # PR-38: signing keys rotate explicitly, never by re-issue.
+                  "key_rotate",
                   # PR-29 availability measurement (PRD 11).
                   "availability_admin",
                   # PR-30 recovery: receipts, reconciliation and reopening.
                   "recovery_admin",
                   # PR-32 operations: dependency interruption, the roster and
                   # the tested fallback instructions.
-                  "operations_admin"},
-    "project_admin": {"project_create", "party_update", "profile_create",
+                  "operations_admin",
+                  # PR-39 incident clocks, log retention and DPDP state;
+                  # PR-40 field comprehension and participation reporting.
+                  "incident_manage", "data_protection_admin", "field_admin"},
+    "project_admin": {"incident_manage", "field_admin",
+                      "project_create", "party_update", "profile_create",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
                       "revision_seal", "declaration_record", "lineage_split",
@@ -104,7 +110,8 @@ ROLE_ACTIONS = {
                          "execution_report", "closeout_run", "followup_admin",
                          "followup_assign", "followup_report", "dispute_open",
                          "dispute_review"},
-    "utility_decision_officer": {"finding_record", "assessment_run", "search",
+    "utility_decision_officer": {"finding_record", "finding_verify",
+                                 "assessment_run", "search",
                                  "custody_accept", "evidence_verify",
                                  "transport_receipt",
                                  "checks_run", "exception_record",
@@ -126,8 +133,11 @@ ROLE_ACTIONS = {
                                  "retention_admin", "disclosure_review",
                                  "exit_deliver", "verifier_admin",
                                  "availability_admin", "recovery_admin",
-                                 "operations_admin"},
-    "records_officer": {"export_metadata", "search", "evidence_record",
+                                 "operations_admin", "key_rotate"},
+    "records_officer": {"incident_manage", "data_protection_admin",
+                        "finding_verify",
+                        "field_admin",
+                        "export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
                         "restricted_disclosure_access",
                         "native_evidence_record", "native_evidence_verify",
@@ -138,8 +148,9 @@ ROLE_ACTIONS = {
                         "export_build", "export_verify", "retention_admin",
                         "disclosure_review", "exit_deliver", "verifier_admin",
                         "availability_admin", "recovery_admin",
-                        "operations_admin"},
-    "ehs_lead": {"party_update", "search", "batch_save", "custody_record",
+                        "operations_admin", "key_rotate"},
+    "ehs_lead": {"incident_manage",
+                 "party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
                  "hold_report", "hold_programme", "escalation_record",
                  "execution_report", "followup_report", "dispute_open"},
@@ -163,7 +174,7 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      # retention administration and exit delivery carry
                      # personal data and residual obligations.
                      "export_build", "retention_admin", "disclosure_review",
-                     "exit_deliver", "verifier_admin",
+                     "exit_deliver", "verifier_admin", "key_rotate",
                      # PR-29: a measurement window is an assurance claim, so
                      # opening, sampling, defects and closure all need MFA.
                      "availability_admin",
@@ -186,7 +197,11 @@ RECOVERY_GATE_EXEMPT = {"recovery_admin", "search", "export_metadata",
 # recovery stay reachable: a blocked copy has to be inspectable and repairable.
 OPERATIONS_GATE_EXEMPT = {"operations_admin", "recovery_admin", "search",
                           "export_metadata", "export_verify",
-                          "restricted_disclosure_access"}
+                          "restricted_disclosure_access",
+                          # PR-39: an incident is raised, notified and closed
+                          # exactly when something else is unavailable, so the
+                          # incident actions must stay reachable while they are.
+                          "incident_manage"}
 
 SESSION_HOURS = 12
 

@@ -34,7 +34,8 @@ class TestPr4Http(HttpFixture):
                 issuer_ref="Issuer (fictional)", instrument_type=itype,
                 source_ref=f"O-2 {dimension} (fictional)", holder_org_id="ORG-DEV-DEMO",
                 phase="PHASE-1", point_ref="P-2",
-                stream_category="INDUSTRIAL_COMMISSIONING", validity_mode="continuing")
+                stream_category="INDUSTRIAL_COMMISSIONING", validity_mode="continuing",
+                jurisdiction="IN-MH (fictional)", parcel_ref="PLOT-DEMO-9 (fictional, Rabale)")
             authority.record_finding(
                 self.store, officer, profile_version_id=version_id, decision="satisfied",
                 instrument_id=inst["id"], phase="PHASE-1", point_ref="P-2",
@@ -155,7 +156,7 @@ class TestPr4Http(HttpFixture):
         self.assertEqual(dispute["status"], "resolved")
 
         status, health = self.call("GET", "/health")
-        self.assertEqual(health["release"], "pr-32")
+        self.assertEqual(health["release"], "pr-40")
 
     def test_status_snapshot_over_http(self):
         preparer = self.dev_token(ASHA, EPC_ORG)

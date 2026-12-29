@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 
-from . import actuals, auth, cases
+from . import actuals, auth, cases, transport
 from .auth import Actor
 from .db import Store
 from .errors import validation, missing_basis, concealed_not_found
@@ -233,6 +233,31 @@ def create_closeout(store: Store, actor: Actor, batch_id, *, revision_id=None,
         block("OFFSITE_CROSSCHECK_MISMATCH",
               "Off-site execution reports matched to transport refs disagree with the transport ledger.",
               offsite_matched - buckets_t["OFF_SITE"]["accepted"])
+    # PR-36: the receiver's record, the rejected material's whereabouts and the
+    # statutory waste records are closure facts, not reconciliation decoration.
+    # Material that left the gate without a destination record keeps the trip
+    # open, and an open trip cannot close completely.
+    ledger = transport.reconcile_batch(store, actor, batch_id)
+    proof_missing = sum((Decimal(t["unproven_accepted_litres"])
+                         for t in ledger["open_trips"]), Decimal(0))
+    if proof_missing > 0:
+        block("DESTINATION_PROOF_MISSING",
+              "Accepted material has no receiver-supplied record; the trip stays "
+              "open and complete closeout is blocked.", proof_missing)
+    rejected_pending = sum((Decimal(t["rejected_awaiting_disposition_litres"])
+                            for t in ledger["open_trips"]), Decimal(0))
+    if rejected_pending > 0:
+        block("REJECTION_AWAITING_DISPOSITION",
+              "Rejected material has no disposition; it is still in custody and "
+              "earns no destination credit.", rejected_pending)
+    waste_codes = set()
+    for trip in ledger["trips"]:
+        for code in trip["custody"]["waste"]["codes"]:
+            if code not in waste_codes:
+                waste_codes.add(code)
+                block(code, ("A statutory waste record required by the applicable "
+                             "regime is missing or has been substituted."),
+                      None)
     if offsite_unmatched > 0:
         warnings.append({"code": "OFFSITE_UNMATCHED_EXECUTION_REPORTS",
                          "message": "Off-site acceptance reported without a transport receipt reference.",

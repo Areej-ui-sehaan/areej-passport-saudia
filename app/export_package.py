@@ -35,7 +35,7 @@ import secrets
 from . import auth, projects
 from .auth import Actor
 from .db import Store
-from .errors import concealed_not_found, validation, missing_basis
+from .errors import ApiError, concealed_not_found, validation, missing_basis
 from .util import canonical_json, new_id, now_iso, sha256_hex
 
 FORMAT_VERSION = "batch-passport-export/1"
@@ -204,20 +204,151 @@ def _party_orgs(parties: list[dict]) -> set:
 
 
 # ------------------------------------------------------------------- signing
+def _active_key(store: Store, org_id: str, purpose: str) -> dict | None:
+    row = store.q1("SELECT * FROM signer_keys WHERE org_id=? AND purpose=? AND "
+                   "status='active' ORDER BY generation DESC, created_at DESC "
+                   "LIMIT 1", (org_id, purpose))
+    return dict(row) if row else None
+
+
 def _signer_key(store: Store, actor: Actor, org_id: str, purpose: str) -> dict:
-    row = store.q1("SELECT * FROM signer_keys WHERE org_id=? AND purpose=?",
-                   (org_id, purpose))
-    if row:
-        return dict(row)
+    """The organisation's current key for this purpose.
+
+    Provisioning happens once; afterwards the *active* generation is used and a
+    retired one is never re-used for new bytes (PR-38/A19).  If every key of the
+    purpose has been retired, signing is refused rather than improvised — a
+    rotation is an explicit, recorded act.
+    """
+    active = _active_key(store, org_id, purpose)
+    if active:
+        return active
+    if store.q1("SELECT id FROM signer_keys WHERE org_id=? AND purpose=?",
+                (org_id, purpose)):
+        raise ApiError(422, "SIGNING_KEY_RETIRED",
+                       "Every key this organisation holds for this purpose is "
+                       "retired; rotate a key explicitly before signing.",
+                       next_actions=["ROTATE_SIGNING_KEY"])
     secret = secrets.token_hex(32)
     key_id = new_id("KEY")
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO signer_keys(id,org_id,person_id,purpose,secret,key_digest,"
-            "status,created_at) VALUES(?,?,?,?,?,?, 'active', ?)",
+            "status,created_at,generation) VALUES(?,?,?,?,?,?, 'active', ?, 1)",
             (key_id, org_id, actor.person_id, purpose, secret,
              sha256_hex(secret.encode("utf-8")), now_iso()))
     return dict(store.q1("SELECT * FROM signer_keys WHERE id=?", (key_id,)))
+
+
+def public_key(row: dict) -> dict:
+    """Key facts that may be shown to a reader: never the secret."""
+    return {"key_id": row["id"], "org_id": row["org_id"],
+            "purpose": row["purpose"],
+            "generation": row.get("generation") or 1,
+            "key_digest": row["key_digest"], "status": row["status"],
+            "created_at": row["created_at"],
+            "rotated_from": row.get("rotated_from") or "",
+            "valid_to": row.get("valid_to"),
+            "retired_at": row.get("retired_at"),
+            "rotation_basis_ref": row.get("rotation_basis_ref") or ""}
+
+
+def signing_key_history(store: Store, actor: Actor, *, org_id: str | None = None,
+                        purpose: str | None = None) -> dict:
+    """Every key the organisation holds, with its rotations.
+
+    Old keys stay listed after rotation because signatures made with them are
+    still evidence; their archived trust evidence must remain resolvable
+    (PRD 16 / PR-25).
+    """
+    org_id = org_id or actor.acting_org_id
+    if org_id != actor.acting_org_id and "verifier_admin" not in (actor.roles or set()):
+        auth.check_action(store, actor, "verifier_admin")
+    sql = "SELECT * FROM signer_keys WHERE org_id=?"
+    params = [org_id]
+    if purpose:
+        sql += " AND purpose=?"
+        params.append(purpose)
+    rows = [_public_row_key(r) for r in store.q(sql + " ORDER BY purpose, generation, created_at",
+                                                tuple(params))]
+    rotations = [dict(r) for r in store.q(
+        "SELECT * FROM key_rotations WHERE org_id=? ORDER BY created_at, id",
+        (org_id,))]
+    return {"org_id": org_id, "keys": rows, "rotations": rotations,
+            "active": [k for k in rows if k["status"] == "active"],
+            "retired": [k for k in rows if k["status"] == "retired"],
+            "kept_for_verification": sorted({k["key_id"] for k in rows})}
+
+
+def _public_row_key(row) -> dict:
+    return public_key(dict(row))
+
+
+def rotate_signing_key(store: Store, actor: Actor, *, org_id: str | None = None,
+                       purpose: str = PACKAGE_PURPOSE, basis_ref: str = "",
+                       effective_from: str | None = None) -> dict:
+    """Retire the active key and issue the next generation (PR-38/A19).
+
+    The old key is not deleted: ``valid_to`` records when it stopped being used
+    for new bytes, so a package signed before the rotation still resolves under
+    the archived trust evidence.  A re-export after rotation therefore differs in
+    its signature (and packaging) but not in its signed content.
+    """
+    org_id = org_id or actor.acting_org_id
+    if org_id != actor.acting_org_id:
+        raise ApiError(422, "CROSS_ORG_KEY_ROTATION",
+                       "A signing key is rotated by the organisation that holds "
+                       "it, never on its behalf.",
+                       next_actions=["ASK_THE_HOLDING_ORGANISATION"])
+    if not (basis_ref or "").strip():
+        raise missing_basis("basis_ref (why this key is being rotated)")
+    auth.check_action(store, actor, "key_rotate")
+    current = _active_key(store, org_id, purpose)
+    if not current:
+        raise ApiError(422, "NO_ACTIVE_SIGNING_KEY",
+                       "There is no active key of this purpose to rotate.",
+                       next_actions=["PROVISION_SIGNING_KEY"])
+    changed_at = effective_from or now_iso()
+    secret = secrets.token_hex(32)
+    new_key_id = new_id("KEY")
+    rotation_id = new_id("ROT")
+    generation = int(current.get("generation") or 1) + 1
+    with store.tx() as conn:
+        conn.execute(
+            "UPDATE signer_keys SET status='retired', valid_to=?, retired_at=?, "
+            "rotation_basis_ref=? WHERE id=?",
+            (changed_at, now_iso(), basis_ref, current["id"]))
+        conn.execute(
+            "INSERT INTO signer_keys(id,org_id,person_id,purpose,secret,key_digest,"
+            "status,created_at,generation,rotated_from) "
+            "VALUES(?,?,?,?,?,?, 'active', ?,?,?)",
+            (new_key_id, org_id, actor.person_id, purpose, secret,
+             sha256_hex(secret.encode("utf-8")), changed_at, generation,
+             current["id"]))
+        conn.execute(
+            "INSERT INTO key_rotations(id,org_id,purpose,retired_key_id,new_key_id,"
+            "basis_ref,rotated_by_person,effective_from,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (rotation_id, org_id, purpose, current["id"], new_key_id, basis_ref,
+             actor.person_id, changed_at, now_iso()))
+        store.append_event(conn, organisation_id=org_id, project_id=None,
+                           actor_person_id=actor.person_id,
+                           action="SIGNING_KEY_ROTATED",
+                           entity_type="signer_key", entity_id=new_key_id,
+                           payload={"rotation_id": rotation_id,
+                                    "retired_key_id": current["id"],
+                                    "generation": generation,
+                                    "purpose": purpose, "basis_ref": basis_ref,
+                                    "effective_from": changed_at})
+    retired = public_key(dict(store.q1("SELECT * FROM signer_keys WHERE id=?",
+                                       (current["id"],))))
+    return {"rotation_id": rotation_id, "org_id": org_id, "purpose": purpose,
+            "effective_from": changed_at,
+            "retired_key": retired,
+            "new_key": public_key(dict(store.q1("SELECT * FROM signer_keys WHERE id=?",
+                                                (new_key_id,)))),
+            "basis_ref": basis_ref,
+            "note": ("Earlier signatures remain verifiable with the retired key's "
+                     "archived material; re-exporting does not re-sign them.")}
 
 
 def key_material(store: Store, key_id: str) -> dict | None:
@@ -233,10 +364,19 @@ def key_material(store: Store, key_id: str) -> dict | None:
     return {"key_id": row["id"], "org_id": row["org_id"],
             "purpose": row["purpose"], "key": row["secret"],
             "key_digest": row["key_digest"], "algorithm": "HMAC-SHA256-PILOT",
-            # The verifier resolves trust at the stated signing instant, so
-            # the policy states when this key existed (PRD 16 / PR-25).
-            "valid_from": row["created_at"], "valid_to": None,
-            "revoked_at": None}
+            # The verifier resolves trust at the stated signing instant, so the
+            # policy states when this key existed (PRD 16 / PR-25).  A rotated
+            # key keeps its validity window: "used for new bytes until X" is
+            # not "untrustworthy after X".
+            "valid_from": row["created_at"],
+            "valid_to": row["valid_to"],
+            # Retirement stops new signatures; it does not repudiate the ones
+            # already made, so it is never reported as a revocation.
+            "revoked_at": None,
+            "status": row["status"],
+            "generation": row["generation"] or 1,
+            "rotated_from": row["rotated_from"] or "",
+            "retired_at": row["retired_at"]}
 
 
 def trust_policy(store: Store, key_ids) -> dict:
@@ -370,6 +510,16 @@ def _collect_case(store: Store, project: dict, project_id: str, batch_id,
             cons["waste_documents"] = q(
                 "waste_documents", "SELECT * FROM waste_documents WHERE consignment_id=?"
                                    " ORDER BY id", (cons["id"],))
+            # PR-36: the receiver's own record, without which a receipt closes
+            # nothing, belongs in the package beside the receipt it proves.
+            cons["destination_proofs"] = q(
+                "consignment_proofs", "SELECT * FROM consignment_proofs WHERE "
+                                      "consignment_id=? ORDER BY created_at, id",
+                (cons["id"],))
+            cons["rejection_dispositions"] = q(
+                "rejection_dispositions", "SELECT * FROM rejection_dispositions WHERE "
+                                          "consignment_id=? ORDER BY created_at, id",
+                (cons["id"],))
         holds_rows = q("holds", "SELECT * FROM holds WHERE batch_id=? ORDER BY id",
                        (batch["id"],))
         hold_ids = [h["id"] for h in holds_rows]
@@ -719,7 +869,9 @@ def inventory_markdown(entries: list[dict]) -> bytes:
     lines = ["# Inventory (readable)", "",
              "The machine-readable inventory is index.json. Only entries marked",
              "supplied are present as bytes; withheld and reference-only entries",
-             "are declared limitations of this package.", "",
+             "are declared limitations of this package. Packaging-time material",
+             "(detached signature, archive timestamp, signer evidence) is listed",
+             "in index.json and does not form part of the signed content.", "",
              "| Path | Logical ID | Kind | Inclusion | Length | SHA-256 |",
              "| --- | --- | --- | --- | --- | --- |"]
     for e in entries:
@@ -987,13 +1139,41 @@ def build_package(store: Store, actor: Actor, *, project_id, batch_id=None,
     add("proof/delegations.json", "record", _json_bytes(proof_records["delegations"]))
     add("proof/receipts.json", "record", _json_bytes(proof_records["receipts"]))
     add("proof/disputes.json", "record", _json_bytes(proof_records["disputes"]))
-    add("proof/signer-evidence.json", "trust", _json_bytes(signer_evidence))
+    # Packaging/trust material, like the detached signature: it names the key
+    # that signs the content, so it cannot sit inside the signed content
+    # (PR-38/A19: re-exporting after a rotation must not change the signed
+    # content digest).
+    add("proof/signer-evidence.json", "trust", _json_bytes(signer_evidence),
+        signed=False)
     add("events/events.json", "record", _json_bytes(events_doc))
     add("readable/chronology.md", "readable",
         chronology_markdown(events, people, restricted))
     add("readable/decisions.md", "readable", decisions_markdown(proof_records["decisions"]))
     add("readable/disputes.md", "readable", disputes_markdown(proof_records["disputes"]))
     add("readable/verify.md", "readable", verify_markdown())
+    # PR-38: the section-63 *support* inventory travels with the package.  It is
+    # built at the committed cutoff, so it is identical whenever the same
+    # sequence is exported — including after a signing-key rotation, which is
+    # exactly what A19 re-exports to show.
+    from . import native_evidence as _native
+    revision_ids = [rev["id"] for b in case["batches"] for rev in b["revisions"]]
+    inventories = [_native.section63_inventory(
+        store, actor, batch_revision_id=rev_id,
+        as_of={"cutoff_seq": cutoff_seq, "cutoff_time": cutoff_time})
+        for rev_id in revision_ids]
+    add("proof/section63-support-inventory.json", "record",
+        _json_bytes(inventories))
+    add("readable/section63-support.md", "readable",
+        b"\n\n".join(_native.section63_markdown(inv) for inv in inventories)
+        or _native.section63_markdown({"format_version": _native.INVENTORY_FORMAT,
+                                       "certification": {
+                                           "statement": _native.CERTIFICATION_REFUSED},
+                                       "components": _native.INVENTORY_COMPONENTS,
+                                       "signed_artefacts": [], "refused_attempts": [],
+                                       "unknown_source_device_facts": [],
+                                       "signing_keys": {"keys": []},
+                                       "inventory_digest": "",
+                                       "batch_revision_id": None, "as_of": cutoff_time}))
     for obj in objects:
         add(obj["path"], "object", obj["content"],
             logical_id=obj["logical_id"], inclusion=obj["inclusion"],
@@ -1043,8 +1223,14 @@ def build_package(store: Store, actor: Actor, *, project_id, batch_id=None,
         },
     }
     add("readable/scope.md", "readable", scope_markdown(scope_view))
-    add("readable/inventory.md", "readable",
-        inventory_markdown(sorted(files.values(), key=lambda e: e["path"])))
+    # The readable inventory lists the *signed* entries only.  Packaging-time
+    # material (the detached signature, the archive timestamp, the signer
+    # evidence) is indexed in index.json: including its digests here would put
+    # packaging dates and key generations inside `content_digest` and break the
+    # determinism contract (PR-24/ADR 29) the moment a key is rotated.
+    _listed = sorted((e for e in files.values() if e["signed_content"]),
+                     key=lambda e: e["path"])
+    add("readable/inventory.md", "readable", inventory_markdown(_listed))
 
     signed_entries = sorted((e for e in files.values() if e["signed_content"]),
                             key=lambda e: e["path"])

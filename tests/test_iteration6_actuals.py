@@ -129,10 +129,12 @@ class TestCloseout(StatusFixture):
             movement_basis="Off-site route (fictional)")
         transport.record_receipt(self.store, self.officer, consignment_id=cons["id"],
                                  receipt_ref="RCPT-DUP", accepted_litres_raw="6.8 kL",
-                                 returned_litres_raw="0.2 kL")
+                                 returned_litres_raw="0.2 kL",
+                                 source="Receiving slip RS-DUP (fictional)")
         dup = transport.record_receipt(self.store, self.officer, consignment_id=cons["id"],
                                        receipt_ref="RCPT-DUP", accepted_litres_raw="6.8 kL",
-                                       returned_litres_raw="0.2 kL")
+                                       returned_litres_raw="0.2 kL",
+                                       source="Receiving slip RS-DUP (fictional)")
         self.assertTrue(dup["duplicate"])
         self.execution(bucket="RETAINED_OBSERVED", qty="5.2 kL", source="RETAINED-52")
         run = closeout.create_closeout(

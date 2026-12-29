@@ -269,12 +269,311 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 816 automated tests
-python3 -m app.accessibility report               # 168/168 checks over 6 pages, RESULT PASS
+python3 -m unittest discover -s tests -v          # 1220 automated tests
+python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
-BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
+```
+
+## Implementation — PR 39: two clocks, and what has to surround them
+
+[docs/pr-39.md](docs/pr-39.md) covers PRD §11's incident row and A20. A cyber
+incident noticed at 14:00 IST is due at **20:00 IST**; an environmental notice
+requiring immediate communication is due at **14:00 IST** — `None` hours, not zero,
+because "at once" and "a window that has expired" are different claims — and the
+two are separate rows, so notifying and closing one leaves the other exactly as it
+was (`still_open`, `other_workflows_untouched`). The due time is computed once and
+stored, so a later policy change cannot move a deadline that has already started,
+and raising an incident stays exempt from the PR-32 reliance gate — an incident is
+declared exactly when something else is unavailable.
+
+Around that clock the row asks for five more things, each **enforced** rather than
+described:
+
+* an incident is **qualifying** only once somebody records the criteria and the
+  basis (`UNDETERMINED` by default, `NOT_QUALIFYING` only with a reason, and a
+  closure without a notification only through that decision — `closure_kind:
+  "NO_DUTY"`);
+* log retention is **versioned and dated**, resolved at the instant of the notice
+  and recorded on the incident, so a later declaration cannot move a window that
+  already started;
+* **preservation** outlives the incident and refuses a disposal
+  (`422 PRESERVATION_ACTIVE`, naming the incidents that hold the class);
+* **disclosure** is per role and per field class, owned by an organisation, with
+  every withheld class named and explained
+  (`GET /v1/incidents/disclosure-matrix`);
+* **minimisation** is enforced at collection (`422 NOTE_NOT_MINIMAL`, naming the
+  class and never the value) as well as audited afterwards.
+
+```bash
+python3 -m app.incidents a20             # noticed 14:00 IST → due 20:00 IST; immediate stays immediate
+python3 -m app.incidents status          # both workflows, each on its own clock
+python3 -m app.incidents qualify INC-… --state NOT_QUALIFYING --ref "…"
+```
+
+([docs/pr-39.md](docs/pr-39.md), ADR 53)
+
+## Implementation — PR 40: Field comprehension (receipt, disconnection, participation)
+
+[docs/pr-40.md](docs/pr-40.md) describes PRD §11's field row and A21. The receipt
+a phone shows at a gate is a data response: every string in `en-IN` or `mr-IN`
+(no silent per-key fallback, `LOCALE_UNSUPPORTED` with the allowed list instead),
+the case's status and basis, the duty contact from the operations roster, and the
+official channels with the issuer, reference, version and date that make each one
+official. `GET /v1/field/catalogue` reports whether every locale can render the
+whole screen, key by key, so "Marathi" cannot quietly mean "Marathi with three
+English labels"; the test also requires each Marathi value to be in Devanagari
+*and* different from the English one.
+
+Permission is the one thing that must not survive a disconnection, and A21 went
+further than an empty indicator list: the status itself reads as permission. So
+offline the receipt keeps the value as a **record** and strips every mark of
+currency — `permission_indicators == []`, `permission_withheld` in the reader's
+language, `status_state: "RECORDED_ONLY"`, `status_is_current: false`,
+`withdrawn_offline` naming what the disconnection took away — while
+`POST /v1/field/bundles` issues what the device *was* given: a digest-pinned
+payload with no `permission_indicators`, no `permission_withheld` and no `status`
+key at all, only `recorded_status` and `status_as_recorded_at`. An expired or
+altered bundle is refused by `verify` rather than downgraded, and
+`CACHE_CONTRACT` publishes both halves of the rule. `find_contact(store, at=…)`
+threads the instant through to the roster (a lookup that means "now" answers
+differently at 09:00 and 02:00), and outside staffed hours the answer is the next
+window that opens, in that contact's own zone, then the uncovered duty groups,
+then the official channel — so the receipt can report `available: false` and
+still hand the user somebody to call. `/app/field` is the seventh audited core
+path (196 checks) and prints the recorded-only label and the next staffed window.
+
+Participation is computed from acts — `jointly_signed` requires a sealed revision
+and a verified **authorisation** whose `revision_id` is exactly that revision —
+and an uploaded receiver letter is not merely uncounted but *named* in
+`excluded_artefacts` (`counted: false`, with a reason), which is the difference
+between an absence and an answer. `GET /v1/projects/{id}/participation` reports
+performance **by mode** (`cases`, `share`, `median_hours_seal_to_decision`,
+`measured_cases`, `needs_external_action`, `slowest_mode`), with `null` rather
+than `0` where nothing was measured, because a count is not a rate
+([docs/pr-40.md](docs/pr-40.md), ADR 54).
+
+```bash
+python3 -m app.field a21         # the acceptance replayed as fifteen named checks
+python3 -m app.field locales     # per-locale completeness of the screen
+python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## §01 / §14 conformance: the withdrawal record and the supersession chain
+
+A signed passport can now document a **withdrawal** as clearly as a refusal or an
+authorisation. `decision_withdrawals` is its own signed record: it names the
+decision it withdraws, must come from the issuer that issued it (a different
+authority is `ISSUER_MISMATCH`), may only target a verified authorisation
+(`DECISION_NOT_VERIFIED`, `ONLY_AUTHORISATION_CAN_BE_WITHDRAWN`), is verified by
+an officer who is not the issuer, and is the only thing that removes the
+authorisation from the status computation — which then adds
+`EXTERNAL_AUTHORISATION_WITHDRAWN` and keeps the decision and the withdrawal in
+the histories. `POST /v1/decisions/{decision_id}/withdraw`,
+`GET /v1/decisions/{decision_id}/withdrawals`,
+`GET /v1/decision-withdrawals/{id}` and
+`POST /v1/decision-withdrawals/{id}/verify` expose it; the recorder can still
+never be the issuer (ADR 45).
+
+§14's invariant — "a later decision references the previous one and carries its
+own authority" — is now a column, not an assumption:
+`decisions.supersedes_decision_id`, accepted on `POST /v1/decisions`. The
+previous decision must exist, be verified, be on the same batch and have no
+successor of its own (`SUPERSEDES_UNKNOWN`, `SUPERSEDES_NOT_VERIFIED`,
+`SUPERSEDES_OTHER_BATCH`, `ALREADY_SUPERSEDED`); the successor names its own
+issuer and reference rather than inheriting them. A superseded decision stops
+carrying the case — it leaves `applicable_authorisations` before refusals and
+authorisations are classified — while `status.decisions.superseded` reports the
+chain (`decision_id` → `superseded_by`) and both records stay readable
+([docs/section-01-conformance.md](docs/section-01-conformance.md), ADR 46).
+
+## Implementation — PR 33: Instrument scope (six dimensions, five states of validity)
+
+[docs/pr-33.md](docs/pr-33.md) describes PRD §06/§32's instrument row and A14. An
+instrument is now scoped on **jurisdiction, holder, parcel, phase, point and
+stream**, and every dimension is checked before it may satisfy an obligation: a
+blank jurisdiction, holder or parcel is reported (`JURISDICTION_UNSTATED`,
+`HOLDER_UNSTATED`, `PARCEL_UNSTATED`) rather than inherited, and a stated one must
+match the proposal (`…_MISMATCH`). Validity is a state with a reason —
+`WITHIN_PRINTED_VALIDITY`, `CONTINUING_VALIDITY_DETERMINED`,
+`EXPIRED_SCOPE_DETERMINATION_REQUIRED`, `UNRESOLVED_TRANSITION`,
+`CONTINUING_VALIDITY_DETERMINATION_REQUIRED`, `VALIDITY_MODE_UNRESOLVED` — and a
+blank expiry is `BLANK_EXPIRY_NEVER_PASSES` with no cure at all, not even a
+determination. Supersession is a two-way relation (the successor names the
+predecessor; the predecessor records `superseded_by`), only the issuing authority
+may replace its own act, and a cancelled order is replaced by a fresh basis
+rather than continued by a successor (`CANNOT_SUPERSEDE_CANCELLED`).
+Cancellation is an act with a basis (`POST /v1/instruments/{id}/cancel`), not a
+status a caller may write; it outranks a determination. An exemption is a species
+of instrument — scoped, printed, cancellable — that satisfies the site dimension
+and nothing else, and never outranks a verified prohibition. An expired order
+with a renewal in train is `UNRESOLVED_TRANSITION` until a determination names
+*that* transition. The seeded pilot carries A14 end to end: a CTO printed
+2019–2020, the generic continuing-validity note, a renewal-pending order and an
+exemption cancelled by its issuer, so `python3 -m app.authority instruments`
+refuses with exit 3 until the reviewer records a documented determination
+([docs/pr-33.md](docs/pr-33.md), ADR 47).
+
+```bash
+python3 -m app.authority instruments            # six-dimension scope + validity, exit 3 while unestablished
+python3 -m app.authority scope                  # route assessment, dimension by dimension
+python3 -m app.authority determine INS-… --basis-ref "Determination …"   # the A14 cure
+python3 -m app.authority history INS-…          # the supersession chain
+```
+
+## Implementation — PR 34: Route obligations (three dimensions, three supports)
+
+[docs/pr-34.md](docs/pr-34.md) describes PRD §06/§32's route-obligation row and
+A15. Site, network and destination are evaluated independently — each with its
+own `outcome`, `mode`, `reasons` and `supports[]` — and three kinds of support are
+kept apart rather than folded into one "satisfied": an instrument-backed finding;
+a **standing basis** that covers a class of events inside its own validity window
+(`STANDING_BASIS_UNVERIFIED`, `STANDING_BASIS_OUT_OF_WINDOW`,
+`DOCUMENT_SCOPE_MISMATCH`); and an **event-specific decision** that covers
+exactly one event and may refuse it (`EVENT_REFERENCE_REQUIRED`,
+`EVENT_DECISION_OTHER_EVENT`, `EVENT_SPECIFIC_REFUSAL`). A refusal outranks a
+standing basis for that event but never a prohibition. A **verified
+inapplicability** is a finding plus a second officer's confirmation
+(`INAPPLICABILITY_UNVERIFIED` until then; `403 VERIFIER_MUST_DIFFER` if the
+recorder tries), through the new `finding_verify` action held by the decision
+officer and the records officer. A verified prohibition forces `HELD` over any
+positive reply, and the reasons of that reply are preserved beside it — missing
+baselines are now named for every dimension whatever the overall status. The
+seeded pilot carries A15 as written: membership, connection and a domestic-STP
+order with no industrial scope, staying `REVIEW_REQUIRED`, alongside a standing
+basis recorded but not verified, an event decision for one fictional event and an
+inapplicability awaiting its second officer
+([docs/pr-34.md](docs/pr-34.md), ADR 48).
+
+```bash
+python3 -m app.authority scope                              # three dimensions + supports + every reason
+python3 -m app.authority scope --event-ref "EVT-DEMO-1 (fictional)"   # one event's decision applies
+```
+
+## Implementation — PR 35: Quantities and time (the text as written, the day as lived)
+
+[docs/pr-35.md](docs/pr-35.md) describes PRD §20/§21's quantities-and-time row and
+A16. A quantity is stored as the text as written *and* its canonical litres, and
+every read path returns both: a batch opening of `1,20,000 L` reads back as
+`1,20,000 L` with `120 kL` and `120 m³` beside it (`quantity_view`), and malformed
+western grouping is refused rather than corrected — a repaired number is a
+different number. A rate is never substituted for a quantity:
+`120 KLD` parses as a rate with no litres and any quantity position refuses it
+with `422 RATE_IS_NOT_A_QUANTITY` naming the raw text, the rate unit and
+`interval_required_for_a_rate`; it becomes a volume only across an interval
+somebody stated (`rate_for_window`, `derive_volume_from_rate`). Instants are
+stored in UTC and rendered in IST — `07 Oct 2026 16:40 IST` is
+`2026-10-07T11:10:00Z` — and each execution report records the local reporting
+window it belongs to at write time (`reporting_day`, `window_start_utc`,
+`window_end_utc`), so a 00:10 IST receipt is filed on that local day rather than
+on the previous UTC one; `in_window` is half-open, and a report spanning local
+midnight says `crosses_local_day: true` instead of leaving it to be inferred. The
+phone's receipt names its reporting day and shows the grouped volume
+([docs/pr-35.md](docs/pr-35.md), ADR 49).
+
+```bash
+python3 -c "from app.quantities import *; print(render_quantity(120000,'L'), render_quantity(120000,'kL'), render_quantity(120000,'m³'))"
+python3 -c "from app.quantities import *; print(render_ist('2026-10-07T11:10:00Z'), window_label('2026-10-08T00:10:00+05:30'))"
+```
+
+## Implementation — PR 36: Custody (dispatch, proof, rejection, waste)
+
+[docs/pr-36.md](docs/pr-36.md) describes PRD §09's off-site transport row and
+A17. The arithmetic of the acceptance replay was already right
+(`site_balance = opening − Σ accepted`); what the row asks for is the custody
+around it, so the six events of the PRD's table are now six different things. A
+**proposed trip** reserves stock and moves nothing until
+`POST /v1/consignments/{id}/dispatch` moves it once (`ALREADY_DISPATCHED` on a
+second attempt); a gate out carries its challan, vehicle, custodian and
+destination, and may not exceed the stock (`OVER_DISPATCH`). A **receipt** is the
+receiver's record — who received it, when the gate saw it, what exceptions were
+written on it, and the receiver's own document reference — and only that
+reference **proves** the acceptance, so a gate pass alone leaves the trip open
+with `DESTINATION_PROOF_MISSING` until
+`POST /v1/consignments/{id}/destination-proofs` supplies it. A **rejection**
+earns no destination credit and keeps its custody until
+`POST /v1/consignments/{id}/rejection-dispositions` says where the material went;
+a **return** stays inside the site balance rather than being added to it. The
+reconciliation now carries a **custody ledger** that places every litre — at
+source, in transit, accepted at destination, unproven, returned, rejected
+awaiting disposition, reused internally — and names the unresolved remainder
+`unexplained` instead of absorbing it. **Waste documents** are typed, normalised
+onto a catalogue, bound to the competence determination that placed the movement
+in the regime, always `enters_volume_identity: false`, and a challan is not a
+manifest. Closure reads the same ledger, so `DESTINATION_PROOF_MISSING`,
+`REJECTION_AWAITING_DISPOSITION` and `WASTE_RECORDS_MISSING` are blockers there
+too ([docs/pr-36.md](docs/pr-36.md), ADR 50).
+
+```bash
+python3 -m app.transport replay       # the A17 trip from zero: 700 L, unexplained 0, closes yes
+python3 -m app.transport reconcile    # the seeded pilot's custody ledger and trips
+```
+
+## Implementation — PR 37: Lab scope, recognition, and records that are not handovers
+
+[docs/pr-37.md](docs/pr-37.md) describes PRD §13/§09's laboratory row and A18.
+Three questions that look like one are answered separately from different bodies
+of facts. **Scope**: does a verified certificate cover the reported matrix?
+**Recognition**: was the *laboratory* recognised for that matrix on the date the
+sample was analysed — answered by a register the platform holds
+(`laboratories` + `laboratory_recognitions`, withdrawable by an independent
+officer), not by the certificate's letterhead. **Record kind**: for a statutory
+requirement, is there a record under a named provision
+(`official_references` with `statutory_basis`, issuer, reference and exceptions)?
+A contractual custody chain is stored as exactly that and refused as
+`CUSTODY_RECORD_IS_NOT_A_STATUTORY_RECORD`, never folded in. All three are
+checked at the **sampling or test date** (`sampled_at`/`tested_at`, with
+`as_of_basis` reported), not at the date the paperwork moved. Verification is
+independent: `403 VERIFIER_MUST_DIFFER` when the verifier recorded the report or
+the certificate. A valid certificate whose scope excludes the matrix leaves the
+report preserved (`original_bytes_retained`, digest, result text, failed
+attestation) and the mandatory test failing with `LAB_SCOPE_NOT_ESTABLISHED`.
+Documented **deficiencies** are their own rows with a code catalogue: they block
+reliance while open and stay in the history after they are resolved
+([docs/pr-37.md](docs/pr-37.md), ADR 51).
+
+```bash
+python3 -m app.evidence a18                 # the acceptance replay: out of scope, preserved, refused
+python3 -m app.evidence verdict CERT-… --evidence EVD-… --matrix WASTEWATER --as-of 2026-10-07T11:10:00Z
+```
+
+## Implementation — PR 38: four kinds of artefact and a support inventory that is not a certificate
+
+[docs/pr-38.md](docs/pr-38.md) covers PRD §10's electronic-evidence package and
+A19. Native signed evidence, provider proof, regulator-issued documents and party
+attestations are four kinds with four trust paths: a party can only attest for
+itself, and a contractor importing an authority's order is its **recorder**, never
+its issuer — naming its own organisation is refused (`RECORDER_CANNOT_BE_ISSUER`)
+and the attempt is **kept** in `artefact_refusals` so the inventory can list it.
+Verification is independent (`VERIFIER_MUST_DIFFER`), so "may not verify" and
+"must not verify your own work" stay different answers. **Keys rotate**
+(`POST /v1/signing-keys/rotate`, with a required basis, recorded generations, and
+retirement kept as a validity window rather than a revocation): re-exporting the
+same committed sequence after a rotation reproduces the signed content digest
+exactly and differs only in the signature, while the earlier package still
+verifies under its archived key. **Source-device facts** are stored per field with
+a declared source, so absent (`NOT_SUPPLIED`), unsourced (`NO_DECLARED_SOURCE`)
+and unstructured (`UNSTRUCTURED_DECLARATION`) stay unknown with a reason and are
+never inferred. The **section 63 support inventory** follows the PRD's four
+components (origin, production, integrity, certificate support) with each
+limitation beside the facts it limits, states `certification.claimed: false` and
+`execution_status: NOT_EXECUTED`, and travels inside the export as signed content
+([docs/pr-38.md](docs/pr-38.md), ADR 52).
+
+```bash
+python3 -m app.native_evidence a19           # import, refusal, rotation, unknown device facts
+python3 -m app.native_evidence inventory --revision REV-… --json
+python3 -m app.native_evidence keys          # generations and retirement windows, never secrets
 ```
 
 ## Repository contents
 
 Markdown planning documents, the PR 1 Python implementation under `app/` with tests under `tests/`, and PR documentation under `docs/`. No open-source license is granted by this repository at this time.
+
+This fork of [`Sehaan-1/batch-passport-india`](https://github.com/Sehaan-1/batch-passport-india)
+carries the work through PR-40/A21. Upstream's `main` was re-pushed on
+2026-12-27 with an earlier form of the same application; the reconciliation, the
+evidence that the fork is a strict superset, and the procedure for repeating the
+check are in [docs/upstream-sync.md](docs/upstream-sync.md). After the merge
+upstream is an **ancestor** of this branch, so later syncs start from a shared
+history instead of 37 conflicted files.

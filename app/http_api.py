@@ -32,6 +32,8 @@ from .http_pr25 import Pr25Handlers
 from .http_pr29 import Pr29Handlers
 from .http_pr30 import Pr30Handlers
 from .http_pr32 import Pr32Handlers
+from .http_pr39 import Pr39Handlers
+from .http_pr40 import Pr40Handlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -44,7 +46,8 @@ def dev_mode_enabled() -> bool:
 
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
-             Pr29Handlers, Pr30Handlers, Pr32Handlers):
+             Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
+             Pr40Handlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -151,8 +154,17 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/profiles/{profile_id}/versions",
             lambda a, p, q, b: (200, {"items": authority.list_versions(self.store, a, p["profile_id"])}))
         r("POST", "/v1/instruments", self.record_instrument)
+        r("GET", "/v1/instruments", self.list_instruments_route)
+        r("GET", "/v1/instruments/{instrument_id}", self.get_instrument_route)
+        r("GET", "/v1/instruments/{instrument_id}/chain", self.instrument_chain_route)
+        r("POST", "/v1/instruments/{instrument_id}/cancel",
+          self.cancel_instrument_route)
         r("POST", "/v1/findings", self.record_finding)
+        r("POST", "/v1/scope-determinations", self.record_scope_determination_route)
         r("POST", "/v1/evidence-docs", self.record_evidence_doc)
+        r("POST", "/v1/evidence-docs/{doc_id}/verify", self.verify_evidence_doc_route)
+        r("POST", "/v1/findings/{finding_id}/verify-inapplicability",
+          self.verify_inapplicability_route)
         r("POST", "/v1/assessments", self.run_assessment)
         r("GET", "/v1/assessments", self.list_assessments)
         r("GET", "/v1/search", self.search)
@@ -206,6 +218,20 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/evidence-files/{evidence_id}/scan-status", self.set_scan_status)
         r("POST", "/v1/evidence-files/{evidence_id}/review-status", self.set_review_status)
         r("GET", "/v1/evidence-files/{evidence_id}/diff", self.diff_evidence)
+        r("POST", "/v1/laboratories", self.record_laboratory)
+        r("GET", "/v1/laboratories", self.list_laboratories)
+        r("GET", "/v1/laboratories/{laboratory_id}",
+          lambda a, p, q, b: (200, evidence.get_laboratory(self.store, a,
+                                                           p["laboratory_id"])))
+        r("POST", "/v1/laboratories/{laboratory_id}/withdraw-recognition",
+          self.withdraw_laboratory_recognition)
+        r("POST", "/v1/official-references", self.record_official_reference)
+        r("POST", "/v1/deficiencies", self.record_deficiency)
+        r("GET", "/v1/deficiencies/{deficiency_id}",
+          lambda a, p, q, b: (200, evidence.get_deficiency(self.store, a,
+                                                           p["deficiency_id"])))
+        r("POST", "/v1/deficiencies/{deficiency_id}/resolve",
+          self.resolve_deficiency)
         r("POST", "/v1/lab-certificates", self.record_lab_certificate)
         r("GET", "/v1/lab-certificates/{certificate_id}",
             lambda a, p, q, b: (200, evidence.get_lab_certificate(self.store, a, p["certificate_id"])))
@@ -217,7 +243,12 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             lambda a, p, q, b: (200, transport.get_consignment(self.store, a, p["consignment_id"])))
         r("GET", "/v1/batches/{batch_id}/consignments",
             lambda a, p, q, b: (200, {"items": transport.list_consignments(self.store, a, p["batch_id"])}))
+        r("POST", "/v1/consignments/{consignment_id}/dispatch", self.dispatch_trip)
         r("POST", "/v1/consignments/{consignment_id}/receipts", self.record_receipt)
+        r("POST", "/v1/consignments/{consignment_id}/destination-proofs",
+          self.record_destination_proof)
+        r("POST", "/v1/consignments/{consignment_id}/rejection-dispositions",
+          self.record_rejection_disposition)
         r("POST", "/v1/consignments/{consignment_id}/waste-documents",
             self.record_waste_document)
         r("GET", "/v1/batches/{batch_id}/reconciliation",
@@ -264,12 +295,26 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/revisions/{revision_id}/decisions",
             lambda a, p, q, b: (200, {"items": signing.list_decisions(self.store, a, p["revision_id"])}))
         r("POST", "/v1/decisions/{decision_id}/verify", self.verify_decision)
+        # PRD §01/§14: a withdrawal is its own signed record, verified like the
+        # decision it withdraws.
+        r("POST", "/v1/decisions/{decision_id}/withdraw",
+          self.withdraw_decision_route)
+        r("GET", "/v1/decisions/{decision_id}/withdrawals",
+          self.list_decision_withdrawals)
+        r("GET", "/v1/decision-withdrawals/{withdrawal_id}",
+          lambda a, p, q, b: (200, signing.get_withdrawal(
+              self.store, a, p["withdrawal_id"])))
+        r("POST", "/v1/decision-withdrawals/{withdrawal_id}/verify",
+          self.verify_decision_withdrawal)
         # PR-38 native signed evidence + section 63 support inventory
         r("POST", "/v1/signed-artefacts", self.register_artefact)
         r("GET", "/v1/signed-artefacts/{artefact_id}",
             lambda a, p, q, b: (200, native_evidence.get_signed_artefact(self.store, a, p["artefact_id"])))
         r("POST", "/v1/signed-artefacts/{artefact_id}/verify", self.verify_artefact)
         r("GET", "/v1/section63-inventory", self.section63_inventory)
+        r("POST", "/v1/external-orders", self.import_external_order)
+        r("GET", "/v1/signing-keys", self.list_signing_keys)
+        r("POST", "/v1/signing-keys/rotate", self.rotate_signing_key)
         # PR-4 (Iteration 6): current status, holds, escalation (PR-17/18/19)
         r("GET", "/v1/batches/{batch_id}/status", self.batch_status)
         r("GET", "/v1/statuses", self.list_statuses)
@@ -331,6 +376,40 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         # core paths this server serves.  It reads markup, never case data.
         r("GET", "/v1/accessibility/audit",
           lambda a, p, q, b: (200, accessibility.audit_pages()))
+        # PR-39 incident clocks (PRD 11 / A20): two separated clocks, the log
+        # retention that applies and the DPDP commencement record.  The clock
+        # view is registered before the id route so it is not read as an id.
+        r("GET", "/v1/incidents/clocks", self.incident_clocks)
+        r("GET", "/v1/incidents/disclosure-matrix", self.disclosure_matrix)
+        r("GET", "/v1/incidents", self.list_incidents)
+        r("POST", "/v1/incidents", self.raise_incident)
+        r("GET", "/v1/incidents/{incident_id}", self.get_incident)
+        r("POST", "/v1/incidents/{incident_id}/notify", self.notify_incident)
+        r("POST", "/v1/incidents/{incident_id}/close", self.close_incident)
+        r("POST", "/v1/incidents/{incident_id}/qualify", self.qualify_incident)
+        r("GET", "/v1/incidents/{incident_id}/qualifications",
+          self.list_qualifications)
+        r("GET", "/v1/retention/log-obligations", self.list_log_obligations)
+        r("POST", "/v1/retention/log-obligations", self.declare_log_obligation)
+        r("GET", "/v1/retention/log-disposals", self.list_log_disposals)
+        r("POST", "/v1/retention/log-disposals", self.request_log_disposal)
+        r("GET", "/v1/data-protection/provisions", self.list_provisions)
+        r("POST", "/v1/data-protection/provisions", self.declare_provision)
+        r("GET", "/v1/data-protection/minimisation", self.minimisation)
+        # PR-40 field comprehension (PRD 11 / A21): the receipt in the reader's
+        # language, the offline rendering, official channels and participation.
+        r("GET", "/v1/field/locales", self.field_locales)
+        r("GET", "/v1/field/catalogue", self.field_catalogue)
+        r("GET", "/v1/field/receipts/{batch_id}", self.field_receipt)
+        r("GET", "/v1/field/channels", self.list_field_channels)
+        r("POST", "/v1/field/channels", self.declare_field_channel)
+        r("GET", "/v1/projects/{project_id}/participation",
+          self.project_participation)
+        r("GET", "/v1/projects/{project_id}/participation/performance",
+          self.project_participation_performance)
+        r("POST", "/v1/field/bundles", self.issue_field_bundle)
+        r("POST", "/v1/field/bundles/{bundle_id}/verify",
+          self.verify_field_bundle)
         # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
         # roster, tested fallbacks and the alarm that blocks new reliance.
         r("GET", "/v1/operations/checks", self.operations_checks)
@@ -496,7 +575,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-32", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-40", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -647,7 +726,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             k: body.get(k) for k in
             ("receiving_point", "route", "timezone_name", "instrument_ref",
              "effective_from", "effective_to", "official_channel",
-             "suspension_scope", "assets")} | {"change_reason": body.get("change_reason")})
+             "suspension_scope", "assets", "jurisdiction")} |
+            {"change_reason": body.get("change_reason")})
 
     def record_instrument(self, actor, params, query, body):
         return 201, authority.record_instrument(self.store, actor, **{
@@ -655,26 +735,73 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             ("profile_version_id", "issuer_ref", "instrument_type", "source_ref",
              "holder_org_id", "parcel_ref", "phase", "point_ref", "stream_category",
              "validity_mode", "printed_valid_from", "printed_valid_to",
-             "supersedes_id", "instrument_status") if body.get(k) is not None})
+             "supersedes_id", "instrument_status", "jurisdiction",
+             "transition_state", "transition_ref") if body.get(k) is not None})
+
+    def list_instruments_route(self, actor, params, query, body):
+        vid = query.get("profile_version_id")
+        if not vid:
+            raise validation("profile_version_id query parameter is required.")
+        items = authority.list_instruments(self.store, actor, vid)
+        return 200, {"items": items, "visible_count": len(items)}
+
+    def get_instrument_route(self, actor, params, query, body):
+        return 200, authority.get_instrument(self.store, actor,
+                                             params["instrument_id"])
+
+    def instrument_chain_route(self, actor, params, query, body):
+        return 200, authority.instrument_chain(self.store, actor,
+                                               params["instrument_id"])
+
+    def cancel_instrument_route(self, actor, params, query, body):
+        return 201, authority.cancel_instrument(
+            self.store, actor, params["instrument_id"],
+            basis_ref=body.get("basis_ref") or "",
+            reason=body.get("reason") or "",
+            effective_from=body.get("effective_from"))
+
+    def record_scope_determination_route(self, actor, params, query, body):
+        return 201, authority.record_scope_determination(
+            self.store, actor, **{
+                k: body.get(k) for k in
+                ("profile_version_id", "instrument_id", "basis_ref", "decision",
+                 "obligation", "jurisdiction", "holder_org_id", "parcel_ref",
+                 "phase", "point_ref", "stream_category", "transition_ref")
+                if body.get(k) is not None})
 
     def record_finding(self, actor, params, query, body):
         return 201, authority.record_finding(self.store, actor, **{
             k: body.get(k) for k in
             ("profile_version_id", "decision", "instrument_id", "phase", "point_ref",
-             "stream_category", "basis_ref", "basis_kind", "obligation")
+             "stream_category", "basis_ref", "basis_kind", "obligation",
+             "jurisdiction", "holder_org_id", "parcel_ref", "transition_ref")
             if body.get(k) is not None})
 
     def record_evidence_doc(self, actor, params, query, body):
         return 201, authority.record_evidence_doc(self.store, actor, **{
             k: body.get(k) for k in
             ("profile_version_id", "kind", "issuer_ref", "source_ref", "phase",
-             "point_ref", "stream_category") if body.get(k) is not None} |
+             "point_ref", "stream_category", "obligation", "event_ref",
+             "event_class", "event_outcome", "valid_from", "valid_to")
+            if body.get(k) is not None} |
             {"verified": bool(body.get("verified", False))})
+
+    def verify_evidence_doc_route(self, actor, params, query, body):
+        return 200, authority.verify_evidence_doc(
+            self.store, actor, params["doc_id"], note=body.get("note") or "")
+
+    def verify_inapplicability_route(self, actor, params, query, body):
+        return 200, authority.verify_inapplicability(
+            self.store, actor, params["finding_id"], note=body.get("note") or "")
 
     def run_assessment(self, actor, params, query, body):
         return 201, authority.evaluate(
             self.store, actor, profile_version_id=body.get("profile_version_id"),
-            stream_category=body.get("stream_category") or "")
+            stream_category=body.get("stream_category") or "",
+            jurisdiction=body.get("jurisdiction") or "",
+            holder_org_id=body.get("holder_org_id"),
+            parcel_ref=body.get("parcel_ref") or "",
+            event_ref=body.get("event_ref") or "")
 
     def list_assessments(self, actor, params, query, body):
         vid = query.get("profile_version_id")
@@ -859,8 +986,27 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             effective_from=body.get("effective_from"),
             effective_to=body.get("effective_to"),
             conditions=body.get("conditions") or [],
-            note=body.get("note") or "")
+            note=body.get("note") or "",
+            supersedes_decision_id=body.get("supersedes_decision_id"))
         return (200 if out.get("duplicate") else 201), out
+
+    def withdraw_decision_route(self, actor, params, query, body):
+        return 201, signing.withdraw_decision(
+            self.store, actor, params["decision_id"],
+            withdrawal_ref=body.get("withdrawal_ref") or "",
+            issuer_org_id=body.get("issuer_org_id"),
+            issuer_person_id=body.get("issuer_person_id"),
+            reason=body.get("reason") or "",
+            effective_from=body.get("effective_from"))
+
+    def verify_decision_withdrawal(self, actor, params, query, body):
+        return 200, signing.verify_withdrawal(
+            self.store, actor, params["withdrawal_id"],
+            outcome=body.get("outcome") or "verified")
+
+    def list_decision_withdrawals(self, actor, params, query, body):
+        return 200, {"items": signing.list_withdrawals(
+            self.store, actor, params["decision_id"])}
 
     def verify_decision(self, actor, params, query, body):
         return 200, signing.verify_decision(self.store, actor, params["decision_id"], conditions=body.get("conditions"))
@@ -876,11 +1022,45 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             media_type=body.get("media_type") or "",
             provider_ref=body.get("provider_ref") or "",
             certificate_chain_digest=body.get("certificate_chain_digest") or "",
-            device_facts=body.get("device_facts") or "unknown",
+            device_facts=body.get("device_facts"),
+            device_facts_source=body.get("device_facts_source") or "",
+            issuer_identity_source=body.get("issuer_identity_source") or "",
+            received_via=body.get("received_via") or "",
+            order_ref=body.get("order_ref") or "",
+            order_issued_at=body.get("order_issued_at"),
             evidence_file_id=body.get("evidence_file_id"),
             signature_id=body.get("signature_id"),
             batch_revision_id=body.get("batch_revision_id"),
             note=body.get("note") or "")
+
+    def import_external_order(self, actor, params, query, body):
+        return 201, native_evidence.import_external_order(
+            self.store, actor, issuer_org_id=body.get("issuer_org_id"),
+            order_ref=body.get("order_ref") or "",
+            received_via=body.get("received_via") or "",
+            raw_content=body.get("raw_content"),
+            raw_digest=body.get("raw_digest"),
+            issuer_ref=body.get("issuer_ref") or "",
+            order_issued_at=body.get("order_issued_at"),
+            media_type=body.get("media_type") or "application/pdf",
+            device_facts=body.get("device_facts"),
+            device_facts_source=body.get("device_facts_source") or "",
+            issuer_identity_source=body.get("issuer_identity_source") or "",
+            batch_revision_id=body.get("batch_revision_id"),
+            note=body.get("note") or "")
+
+    # ------------------------------------------------ PR-38 signing key rotation
+    def list_signing_keys(self, actor, params, query, body):
+        return 200, export_package.signing_key_history(
+            self.store, actor, org_id=query.get("org_id") or None,
+            purpose=query.get("purpose") or None)
+
+    def rotate_signing_key(self, actor, params, query, body):
+        return 201, export_package.rotate_signing_key(
+            self.store, actor, org_id=body.get("org_id") or None,
+            purpose=body.get("purpose") or export_package.PACKAGE_PURPOSE,
+            basis_ref=body.get("basis_ref") or "",
+            effective_from=body.get("effective_from"))
 
     def verify_artefact(self, actor, params, query, body):
         return 200, native_evidence.verify_signed_artefact(
@@ -1021,7 +1201,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             file_length=body.get("file_length"),
             batch_revision_id=body.get("batch_revision_id"),
             supersedes_id=body.get("supersedes_id"),
-            immutable_version=body.get("immutable_version"))
+            immutable_version=body.get("immutable_version"),
+            sampled_at=body.get("sampled_at"),
+            tested_at=body.get("tested_at"))
         return (200 if out.get("duplicate") else 201), out
 
     def list_evidence_files(self, actor, params, query, body):
@@ -1047,7 +1229,51 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             source_checked=body.get("source_checked") or "",
             reviewer=body.get("reviewer") or "",
             discrepancy=body.get("discrepancy") or "",
-            follow_up=body.get("follow_up") or "")
+            follow_up=body.get("follow_up") or "",
+            laboratory_id=body.get("laboratory_id"),
+            accreditation_ref=body.get("accreditation_ref") or "")
+
+    def record_laboratory(self, actor, params, query, body):
+        return 201, evidence.record_laboratory(
+            self.store, actor, name=body.get("name"),
+            accreditation_ref=body.get("accreditation_ref"),
+            scopes=body.get("scopes") or [],
+            recognised_from=body.get("recognised_from"),
+            recognised_to=body.get("recognised_to"),
+            organisation_id=body.get("organisation_id"))
+
+    def list_laboratories(self, actor, params, query, body):
+        return 200, {"items": evidence.list_laboratories(self.store, actor)}
+
+    def withdraw_laboratory_recognition(self, actor, params, query, body):
+        return 200, evidence.withdraw_laboratory_recognition(
+            self.store, actor, params["laboratory_id"],
+            basis_ref=body.get("basis_ref") or "")
+
+    def record_official_reference(self, actor, params, query, body):
+        return 201, evidence.record_official_reference(
+            self.store, actor,
+            requirement_kind=body.get("requirement_kind") or "statutory",
+            reference=body.get("reference"),
+            statutory_basis=body.get("statutory_basis") or "",
+            issuer_ref=body.get("issuer_ref") or "",
+            issued_at=body.get("issued_at"),
+            exceptions_text=body.get("exceptions") or body.get("exceptions_text") or "",
+            document_digest=body.get("document_digest") or "",
+            evidence_id=body.get("evidence_id"),
+            batch_id=body.get("batch_id"))
+
+    def record_deficiency(self, actor, params, query, body):
+        return 201, evidence.record_deficiency(
+            self.store, actor, subject_type=body.get("subject_type") or "evidence",
+            subject_id=body.get("subject_id"), code=body.get("code"),
+            reason=body.get("reason") or "", detail=body.get("detail") or "",
+            source_ref=body.get("source_ref") or "")
+
+    def resolve_deficiency(self, actor, params, query, body):
+        return 200, evidence.resolve_deficiency(
+            self.store, actor, params["deficiency_id"],
+            resolved_by_reference=body.get("resolved_by_reference") or "")
 
     def attest_evidence(self, actor, params, query, body):
         return 201, evidence.attest_evidence(
@@ -1055,7 +1281,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             certificate_id=body.get("certificate_id"),
             matrix_reported=body.get("matrix_reported") or "",
             parameter=body.get("parameter") or "",
-            method=body.get("method") or "")
+            method=body.get("method") or "",
+            sampled_at=body.get("sampled_at") or body.get("as_of"),
+            require_recognition=bool(body.get("require_recognition")))
 
     def mandatory_test(self, actor, params, query, body):
         matrix = query.get("required_matrix") or ""
@@ -1064,7 +1292,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         return 200, evidence.mandatory_evidence_test(
             self.store, actor, params["evidence_id"], required_matrix=matrix,
             parameter=query.get("parameter") or "",
-            method=query.get("method") or "")
+            method=query.get("method") or "",
+            requirement_kind=query.get("requirement_kind") or "laboratory_scope",
+            sampled_at=query.get("sampled_at") or None)
 
     # --------------------------------------------------- PR-36 transport --
     def create_consignment(self, actor, params, query, body):
@@ -1077,7 +1307,42 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             declared_litres_raw=body.get("declared_litres_raw")
             or body.get("declared_litres"),
             movement_basis=body.get("movement_basis") or "",
-            dispatched_at=body.get("dispatched_at"))
+            dispatched_at=body.get("dispatched_at"),
+            trip_state=body.get("trip_state") or "dispatched",
+            destination_ref=body.get("destination_ref") or "",
+            challan_ref=body.get("challan_ref") or "",
+            custodian_person_id=body.get("custodian_person_id"),
+            custodian_org_id=body.get("custodian_org_id"))
+
+    def dispatch_trip(self, actor, params, query, body):
+        return 200, transport.dispatch_trip(
+            self.store, actor, params["consignment_id"],
+            dispatch_ref=body.get("dispatch_ref"),
+            challan_ref=body.get("challan_ref"),
+            vehicle_ref=body.get("vehicle_ref"),
+            custodian_person_id=body.get("custodian_person_id"),
+            custodian_org_id=body.get("custodian_org_id"),
+            dispatched_at=body.get("dispatched_at"),
+            declared_litres_raw=body.get("declared_litres_raw")
+            or body.get("declared_litres"))
+
+    def record_destination_proof(self, actor, params, query, body):
+        return 201, transport.record_destination_proof(
+            self.store, actor, params["consignment_id"],
+            reference=body.get("reference") or body.get("proof_ref"),
+            proof_type=body.get("proof_type") or "RECEIVER_RECORD",
+            receipt_ref=body.get("receipt_ref") or "",
+            issuer_ref=body.get("issuer_ref") or "",
+            proven_litres_raw=body.get("proven_litres_raw"),
+            observed_at=body.get("observed_at"))
+
+    def record_rejection_disposition(self, actor, params, query, body):
+        return 201, transport.record_rejection_disposition(
+            self.store, actor, params["consignment_id"],
+            receipt_ref=body.get("receipt_ref"),
+            disposition=body.get("disposition"),
+            reference=body.get("reference"),
+            custody_holder_ref=body.get("custody_holder_ref") or "")
 
     def record_receipt(self, actor, params, query, body):
         out = transport.record_receipt(
@@ -1088,21 +1353,31 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             rejected_litres_raw=body.get("rejected_litres_raw"),
             accepted_litres=body.get("accepted_litres"),
             returned_litres=body.get("returned_litres"),
-            rejected_litres=body.get("rejected_litres"))
+            rejected_litres=body.get("rejected_litres"),
+            source=body.get("source") or "",
+            observed_at=body.get("observed_at"),
+            exceptions_text=body.get("exceptions") or body.get("exceptions_text") or "",
+            received_by_org=body.get("received_by_org"),
+            received_by_person=body.get("received_by_person"),
+            rejected_custody=body.get("rejected_custody") or "")
         return (200 if out.get("duplicate") else 201), out
 
     def record_waste_document(self, actor, params, query, body):
         return 201, transport.record_waste_document(
             self.store, actor, consignment_id=params["consignment_id"],
             doc_type=body.get("doc_type") or "",
-            reference=body.get("reference") or "")
+            reference=body.get("reference") or "",
+            regime=body.get("regime") or "",
+            determination_ref=body.get("determination_ref") or "",
+            issued_by=body.get("issued_by") or "",
+            counted_litres_raw=body.get("counted_litres_raw"))
 
 
 def _profile_kwargs(body):
     keys = ("project_id", "programme", "facility_id", "parcel_ref", "phase",
             "receiving_point", "route", "timezone_name", "instrument_ref",
             "effective_from", "effective_to", "official_channel",
-            "suspension_scope", "assets", "change_reason")
+            "suspension_scope", "assets", "change_reason", "jurisdiction")
     out = {k: body.get(k) for k in keys if body.get(k) is not None}
     return out
 

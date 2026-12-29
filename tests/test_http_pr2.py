@@ -132,14 +132,17 @@ class TestPr2Http(HttpFixture):
                              body, token=recipient)
 
         r1 = dispatch("D-ROUTE1", "4.5 kL")
-        s, _ = receipt(r1["id"], "RCPT-R1", accepted_litres_raw="4.5 kL")
+        s, _ = receipt(r1["id"], "RCPT-R1", accepted_litres_raw="4.5 kL",
+                       source="Network receiving log NR-1 (fictional)")
         self.assertEqual(s, 201)
         r2 = dispatch("D-7", "7 kL")
         s, out = receipt(r2["id"], "RCPT-D7", accepted_litres_raw="6.8 kL",
-                         returned_litres_raw="0.2 kL")
+                         returned_litres_raw="0.2 kL",
+                         source="Receiving slip RS-7 (fictional)")
         self.assertEqual(s, 201, out)
         s, dup = receipt(r2["id"], "RCPT-D7", accepted_litres_raw="6.8 kL",
-                         returned_litres_raw="0.2 kL")
+                         returned_litres_raw="0.2 kL",
+                         source="Receiving slip RS-7 (fictional)")
         self.assertEqual((s, dup["duplicate"]), (200, True))
         status, recon = self.call(
             "GET", f"/v1/batches/{batch['id']}/reconciliation", token=preparer)
