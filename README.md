@@ -269,35 +269,49 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1140 automated tests
+python3 -m unittest discover -s tests -v          # 1185 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
 ```
 
-## Implementation — PR 39: Incident clocks (separated timers, declared retention, DPDP state)
+## Implementation — PR 39: two clocks, and what has to surround them
 
-[docs/pr-39.md](docs/pr-39.md) describes PRD §11's incident row and A20. An
-incident is now a row with its own clock and its own closure: a cyber incident
-noticed at 14:00 IST is due at 20:00 IST, an environmental notice requiring
-immediate communication is due at the moment it is noticed, and closing one
-workflow leaves the other open and named in `still_open`. The due time is
-computed once and stored, so a later policy change cannot move a deadline that
-has already started. Notifications carry a reference, a channel and their own
-lateness; closure refuses with `409 NOTIFICATION_MISSING` until the incident's
-own notification exists, and the response lists what is still open. Retention is
-declared, not remembered: an incident preserves the log classes the register
-names, a class with no declared period is refused (`422
-LOG_OBLIGATION_UNDECLARED`) rather than given an invented number of days, and
-`preservation()` answers what an open incident keeps and until when. The DPDP
-register carries commencement dates — `dpdp.8.6` in force from 2025-11-13,
-`dpdp.16` not commenced — so a provision cannot be relied on before it exists,
-and a superseding version keeps the older row. Minimisation is a scan of the
-signed payloads rather than a claim: the seeded history is `MINIMAL`, a planted
-token comes back as a finding with its path, and an unparseable payload is a
-finding of its own. Raising an incident is exempt from the PR-32 reliance gate —
-an incident is declared exactly when something else is unavailable
-([docs/pr-39.md](docs/pr-39.md), ADR 43).
+[docs/pr-39.md](docs/pr-39.md) covers PRD §11's incident row and A20. A cyber
+incident noticed at 14:00 IST is due at **20:00 IST**; an environmental notice
+requiring immediate communication is due at **14:00 IST** — `None` hours, not zero,
+because "at once" and "a window that has expired" are different claims — and the
+two are separate rows, so notifying and closing one leaves the other exactly as it
+was (`still_open`, `other_workflows_untouched`). The due time is computed once and
+stored, so a later policy change cannot move a deadline that has already started,
+and raising an incident stays exempt from the PR-32 reliance gate — an incident is
+declared exactly when something else is unavailable.
+
+Around that clock the row asks for five more things, each **enforced** rather than
+described:
+
+* an incident is **qualifying** only once somebody records the criteria and the
+  basis (`UNDETERMINED` by default, `NOT_QUALIFYING` only with a reason, and a
+  closure without a notification only through that decision — `closure_kind:
+  "NO_DUTY"`);
+* log retention is **versioned and dated**, resolved at the instant of the notice
+  and recorded on the incident, so a later declaration cannot move a window that
+  already started;
+* **preservation** outlives the incident and refuses a disposal
+  (`422 PRESERVATION_ACTIVE`, naming the incidents that hold the class);
+* **disclosure** is per role and per field class, owned by an organisation, with
+  every withheld class named and explained
+  (`GET /v1/incidents/disclosure-matrix`);
+* **minimisation** is enforced at collection (`422 NOTE_NOT_MINIMAL`, naming the
+  class and never the value) as well as audited afterwards.
+
+```bash
+python3 -m app.incidents a20             # noticed 14:00 IST → due 20:00 IST; immediate stays immediate
+python3 -m app.incidents status          # both workflows, each on its own clock
+python3 -m app.incidents qualify INC-… --state NOT_QUALIFYING --ref "…"
+```
+
+([docs/pr-39.md](docs/pr-39.md), ADR 53)
 
 ## Implementation — PR 40: Field comprehension (receipt, disconnection, participation)
 

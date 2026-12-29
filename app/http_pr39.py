@@ -23,8 +23,10 @@ class Pr39Handlers:
         return 200, {"items": incidents.list_incidents(
             self.store, status=query.get("status") or None,
             kind=query.get("kind") or None,
-            project_id=query.get("project_id") or None),
-            "kinds": incidents.KIND_LABELS}
+            project_id=query.get("project_id") or None, actor=actor),
+            "kinds": incidents.KIND_LABELS,
+            "disclosure": {"scoped_to_actor": True,
+                           "rule": incidents.disclosure_matrix()["roles"]}}
 
     def raise_incident(self, actor: Actor, params, query, body):
         return 201, incidents.raise_incident(
@@ -39,7 +41,27 @@ class Pr39Handlers:
     def get_incident(self, actor: Actor, params, query, body):
         from . import auth as authsvc
         authsvc.check_action(self.store, actor, "search")
-        return 200, incidents.get_incident(self.store, params["incident_id"])
+        return 200, incidents.disclose_incident(self.store, actor,
+                                               params["incident_id"])
+
+    def qualify_incident(self, actor: Actor, params, query, body):
+        return 201, incidents.qualify_incident(
+            self.store, actor, params["incident_id"],
+            state=body.get("state") or "",
+            criteria=body.get("criteria"),
+            basis_ref=body.get("basis_ref") or "",
+            assessed_by_person=body.get("assessed_by_person"))
+
+    def list_qualifications(self, actor: Actor, params, query, body):
+        from . import auth as authsvc
+        authsvc.check_action(self.store, actor, "search")
+        return 200, {"items": incidents.qualification_history(
+            self.store, params["incident_id"])}
+
+    def disclosure_matrix(self, actor: Actor, params, query, body):
+        from . import auth as authsvc
+        authsvc.check_action(self.store, actor, "search")
+        return 200, incidents.disclosure_matrix()
 
     def notify_incident(self, actor: Actor, params, query, body):
         return 200, incidents.notify_incident(
@@ -57,19 +79,39 @@ class Pr39Handlers:
     def incident_clocks(self, actor: Actor, params, query, body):
         from . import auth as authsvc
         authsvc.check_action(self.store, actor, "search")
-        return 200, incidents.snapshot(self.store, at=query.get("at") or None)
+        return 200, incidents.snapshot(self.store, at=query.get("at") or None,
+                                       actor=actor)
 
     # -------------------------------------------------- log retention --
     def list_log_obligations(self, actor: Actor, params, query, body):
         from . import auth as authsvc
         authsvc.check_action(self.store, actor, "search")
         return 200, {"items": incidents.log_obligations(self.store),
-                     "preservation": incidents.preservation(self.store)}
+                     "versions": incidents.retention_history(self.store),
+                     "preservation": incidents.preservation(
+                         self.store, at=query.get("at") or None),
+                     "as_of_declaration": incidents.log_obligation_at(
+                         self.store, "security_log",
+                         at=query.get("at") or None)}
+
+    def request_log_disposal(self, actor: Actor, params, query, body):
+        return 201, incidents.request_log_disposal(
+            self.store, actor, log_class=body.get("log_class"),
+            basis_ref=body.get("basis_ref") or "",
+            at=body.get("at"))
+
+    def list_log_disposals(self, actor: Actor, params, query, body):
+        from . import auth as authsvc
+        authsvc.check_action(self.store, actor, "search")
+        return 200, {"items": incidents.log_disposals(
+            self.store, log_class=query.get("log_class") or None)}
 
     def declare_log_obligation(self, actor: Actor, params, query, body):
         return 200, incidents.declare_log_obligation(
             self.store, actor, log_class=body.get("log_class"),
-            days=body.get("days"), basis_ref=body.get("basis_ref") or "")
+            days=body.get("days"), basis_ref=body.get("basis_ref") or "",
+            effective_from=body.get("effective_from"),
+            organisation_id=body.get("organisation_id"))
 
     # ------------------------------------------------------------- DPDP --
     def list_provisions(self, actor: Actor, params, query, body):
@@ -88,4 +130,10 @@ class Pr39Handlers:
     def minimisation(self, actor: Actor, params, query, body):
         from . import auth as authsvc
         authsvc.check_action(self.store, actor, "search")
-        return 200, incidents.minimisation_scan(self.store)
+        scan = incidents.minimisation_scan(self.store)
+        scan["collection_rules"] = {
+            "note_patterns": [label for label, _pattern
+                              in incidents._NOTE_PATTERNS],
+            "enforced_at": "raise, close",
+            "refusal_code": "NOTE_NOT_MINIMAL"}
+        return 200, scan

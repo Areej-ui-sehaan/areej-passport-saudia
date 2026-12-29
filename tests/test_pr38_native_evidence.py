@@ -1,5 +1,7 @@
 """PR-38/A19: four kinds of artefact, a recorder who cannot become its issuer,
 a re-export after key rotation, and source-device facts that stay unknown."""
+import contextlib
+import io
 import json
 import unittest
 
@@ -471,15 +473,25 @@ class TestTheOrgWideInventory(Pr38Fixture):
         self.assertTrue(inv["inventory_digest"])
         self.assertFalse(inv["certification"]["claimed"])
 
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = native_evidence.main(list(argv))
+        return code, out.getvalue()
+
     def test_the_command_line_replays_a19(self):
-        self.assertEqual(native_evidence.main(["a19", "--json"]), 0)
+        code, out = self.run_cli("a19", "--json")
+        self.assertEqual(code, 0)
+        self.assertIn("same_signed_content", out)
 
     def test_the_command_line_reads_the_inventory(self):
         # A fresh :memory: store is seeded by the command, so the listing is of
         # the demo case; an unknown revision is concealed rather than explained.
-        self.assertEqual(native_evidence.main(["inventory"]), 0)
+        code, out = self.run_cli("inventory", "--json")
+        self.assertEqual(code, 0)
+        self.assertIn("bp-section63-support/1.0", out)
         with self.assertRaises(ApiError) as ctx:
-            native_evidence.main(["inventory", "--revision", "REV-NOPE"])
+            self.run_cli("inventory", "--revision", "REV-NOPE")
         self.assertEqual(ctx.exception.status, 404)
 
 

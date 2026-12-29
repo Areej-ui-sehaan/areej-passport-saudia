@@ -563,12 +563,23 @@ def _seed_pr39(store: Store) -> None:
     if store.q1("SELECT id FROM log_retention_obligations LIMIT 1"):
         return
     now = now_iso()
+    # The retention notes predate the pilot: their effective date is a named
+    # past date so an incident noticed today resolves the version in force
+    # rather than a declaration written after the fact (PR-39).
+    effective = "2025-04-01T00:00:00+05:30"
     with store.tx() as conn:
         for log_class, days, basis in DEMO_LOG_OBLIGATIONS:
+            obligation_id = new_id("LRO")
             conn.execute(
                 "INSERT INTO log_retention_obligations(id,log_class,days,"
                 "basis_ref,version,created_at) VALUES(?,?,?,?,1,?)",
-                (new_id("LRO"), log_class, days, basis, now))
+                (obligation_id, log_class, days, basis, now))
+            conn.execute(
+                "INSERT INTO log_retention_versions(id,log_class,days,basis_ref,"
+                "version,organisation_id,effective_from,declared_by_person,"
+                "created_at) VALUES(?,?,?,?,1,NULL,?,?,?)",
+                (new_id("LRV"), log_class, days, basis, effective,
+                 KABIR if "KABIR" in globals() else None, now))
         for ref, title, commenced, version, basis in DEMO_PROVISIONS:
             conn.execute(
                 "INSERT INTO data_protection_provisions(id,provision_ref,title,"
