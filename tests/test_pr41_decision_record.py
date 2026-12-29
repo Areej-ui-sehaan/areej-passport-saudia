@@ -21,7 +21,8 @@ from app import cases, decision_record as dr, discovery, projects, submissions
 from app.errors import ApiError
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       ROHAN, UTIL_ORG)
-from tests.support import (actor, complete_signed_history, complete_workflow,
+from tests.support import (actor, complete_shadow_observation,
+                           complete_signed_history, complete_workflow,
                            project_id, seeded_store)
 
 DEST = "Utility review desk (fictional)"
@@ -355,8 +356,20 @@ class TestGateEvidenceByOwner(RecordFixture):
                 self.store, self.pid, self.batch_id)
         return self._signed_history
 
+    def shadow_observation_record(self):
+        """A complete G4 shadow-observation record to cite (PR-45)."""
+        if getattr(self, "_observation", None) is None:
+            self._observation = complete_shadow_observation(
+                self.store, self.pid, self.batch_id)
+        return self._observation
+
     def sign(self, gate, who, role=None, items=None, ref=None, release="REL-1",
              evidence_items=None):
+        if gate == "G4" and evidence_items is None:
+            record = self.shadow_observation_record()
+            evidence_items = [{"item": item, "ref": record["record_id"],
+                               "kind": "shadow_observation_record"}
+                              for item in dr.GATES["G4"]["items"]]
         if gate == "G3" and evidence_items is None:
             record = self.signed_history_record()
             evidence_items = [{"item": item, "ref": record["record_id"],

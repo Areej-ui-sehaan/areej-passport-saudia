@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1414 automated tests
+python3 -m unittest discover -s tests -v          # 1463 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,40 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 45: G4 shadow observation, what the arrangements showed
+
+[docs/pr-45.md](docs/pr-45.md) covers the PRD's **G4, shadow observation** row.
+Every earlier gate looked at a case; G4 looks at the system the case is processed
+by, so its seven items are **observed** rather than looked up: **A20**'s separated
+incident clocks (no shared clock, no overdue incident, no undetermined incident
+read as "no duty", retention declared), **A21**'s offline receipt (every locale
+rendering, no English fallback, permissions withdrawn offline, the duty contact
+found at an unstaffed hour), the **contact drill** (attestation inside 180 days,
+performer and approver named, staffed or backed up), the **notification clocks in
+force**, **language comprehension** of the whole screen, the **availability
+fallback** behind each dependency (declared, drilled, passed, not lapsed), and the
+**unresolved issues register** — the open follow-up windows, operations incidents
+and reliability defects, each with the owner who can close it, the step that does,
+and whether it is past its review point. The register is checked against its
+sources, not against itself.
+
+G4 follows **G2's** rule rather than G3's: an item that examined nothing is named
+in `nothing_checked` and does **not** block — an incident clock cannot be watched
+running in a month with no incident, and a gate that could not be signed without an
+incident would teach an organisation to raise one (ADR 59). What blocks is an
+arrangement the observation watched **fail**: `G4_EVIDENCE_INCOMPLETE` names the
+items and the two owners. Recording is a measurement, not a permission
+(`never_grants_permission`), and it cannot be taken during an outage: the grant
+consults `operations.reliance_block`, so an observation while a blocking dependency
+is down is refused with `503 DEPENDENCY_UNAVAILABLE` (`POST
+/v1/projects/{id}/shadow-observation`, `GET …/shadow-observation/g4`).
+
+```bash
+python3 -m app.shadow_observation pr45         # observe, refuse, repair, sign
+python3 -m app.shadow_observation snapshot --project PRJ-…
+python3 -m app.shadow_observation g4 --project PRJ-…
 ```
 
 ## Implementation — PR 44: G3 signed history, what the archive showed
