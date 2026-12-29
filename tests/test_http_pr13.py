@@ -18,7 +18,7 @@ class TestPr13Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-47")
+        self.assertEqual(body["release"], "pr-48")
 
     def test_seal_without_destination_refused(self):
         token = self.dev_token(ASHA, EPC_ORG)

@@ -36,6 +36,7 @@ from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
 from .http_next_project import NextProjectHandlers
+from .http_planning_study import PlanningStudyHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -55,7 +56,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
-             NextProjectHandlers, ReleaseAcceptanceHandlers):
+             NextProjectHandlers, ReleaseAcceptanceHandlers,
+             PlanningStudyHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -453,6 +455,30 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.acceptance_record)
         r("GET", "/v1/releases/{release_ref}/acceptance/summary",
           self.acceptance_summary)
+        # PR-48 (§26–27 / R2-01…R2-04): layer 2, the bounded planning-study
+        # advisory.  Both layers start disabled and are enabled independently.
+        r("GET", "/v1/research/layers", self.research_layers)
+        r("POST", "/v1/research/layers/{layer}/promote",
+          self.promote_research_layer)
+        r("POST", "/v1/research/layers/{layer}/disable",
+          self.disable_research_layer)
+        r("POST", "/v1/planning-studies", self.register_planning_study)
+        r("GET", "/v1/planning-studies", self.list_planning_studies)
+        r("POST", "/v1/planning-studies/{study_id}/evaluations",
+          self.record_surrogate_evaluation)
+        r("GET", "/v1/planning-studies/{study_id}/evaluations",
+          self.list_surrogate_evaluations)
+        r("POST", "/v1/planning-studies/{study_id}/calibrations",
+          self.record_calibration_set)
+        r("POST", "/v1/cases/{batch_id}/planning-advisory",
+          self.planning_advisory)
+        r("GET", "/v1/cases/{batch_id}/planning-advisories",
+          self.list_planning_advisories)
+        r("POST", "/v1/planning-advisories/{advisory_id}/referral",
+          self.record_advisory_referral)
+        r("POST", "/v1/planning-advisories/{advisory_id}/disagreement",
+          self.record_advisory_disagreement)
+        r("GET", "/v1/planning-advisories/bound", self.rare_event_bound)
         r("GET", "/v1/releases/{release_ref}/trace",
           self.acceptance_traceability)
         r("POST", "/v1/releases/{release_ref}/waivers",
@@ -674,7 +700,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-47", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-48", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
