@@ -82,7 +82,7 @@ class TestReleaseOverHttp(Pr25HttpFixture):
     def test_health_reports_the_amendment(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-48")
+        self.assertEqual(body["release"], "pr-49")
         self.assertEqual(body["amendment"], "pr-25")
 
     def test_release_registration_and_listing(self):

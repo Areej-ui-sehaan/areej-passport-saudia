@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1660 automated tests
+python3 -m unittest discover -s tests -v          # 1760 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -393,6 +393,53 @@ python3 -m app.release_acceptance pr47                    # refuse, run, waive, 
 python3 -m app.release_acceptance state --release REL-…
 python3 -m app.release_acceptance trace --release REL-…
 python3 -m app.release_acceptance summary --release REL-…
+```
+
+## Implementation — PR 49: layer 3, an inbox for information rather than instruction
+
+[docs/pr-49.md](docs/pr-49.md) covers PRD **§28**: the reviewed aggregate advisory
+inbox — the second research layer, and the one that receives somebody else's work
+instead of producing its own. R3-01 admits only a **reviewed aggregate advisory from
+an authorised source**: eleven fields, a registered agreement, an approved reference,
+and four refusals (`SENDER_NOT_AUTHORISED`, `ADVISORY_INCOMPLETE`,
+`ADVISORY_NOT_REVIEWED`, `REFERENCE_NOT_APPROVED`). A **duplicate is replayed exactly
+once** and routes nothing; a **correction supersedes** its predecessor and reaches
+every earlier recipient; a **withdrawal is preserved with its linkage** and notifies
+them. Both timestamps are kept — `issued_at`, `available_at`, `received_at` — because a
+lead time computed from the wrong one is the failure A13 exists to catch.
+
+R3-02 routes to the utility's **roster** duty contact and keeps the four steps apart:
+dispatch, delivery, acknowledgement, resolution. Delivery is not an acknowledgement,
+and a resolution without one is refused — §28's *"no unattended alert is counted as
+handled"* is a refusal here, not a statistic. A link needs a reviewer's **documented
+basis** and a separate sharing determination; a basis of "same site, same hour,
+probably" is refused, and the schema has **no column that says a project is
+responsible** (`responsible_project: None`, `responsibility_assigned: false`). R3-03
+computes lead time from the timestamp available to the **recipient** — the issued time
+is refused (`LEAD_TIME_FROM_ISSUANCE`) — and reports negative lead times with
+`hidden: false`, unmatched episodes in their own columns, actionability over completed
+reviews only, workload in staff minutes including on-call, and unattended alerts in a
+column of their own.
+
+The feed answers with §28's own sentence — **"Monitoring information unavailable."** —
+whenever there is no current advisory or it is stale, and every answer carries
+`affects_current_status: false`, `satisfies_passport_check: false` and
+`can_remove_holds: false`. A holds snapshot before and after every feed state is
+identical. Promotion is its own packet (ownership, named backups, duplicate policy,
+duty hours, a direct fallback, a comparison window, a capped review burden), and layer
+3 starts `DISABLED` beside layer 2 and switches independently (ADR 63).
+
+A13 is replayed as **30 named checks**: a late advisory, then a duplicate, then a
+correction, then a withdrawal, plus one advisory nobody links — one active version,
+preserved correction, updated recipients, no false source claim, and one episode whose
+lead time is **−8.0 hours**, reported as measured.
+
+```bash
+python3 -m app.advisory_inbox pr49                     # A13, refusals and all
+python3 -m app.advisory_inbox layers                   # layer 3 beside layer 2
+python3 -m app.advisory_inbox notices --site SITE-2
+python3 -m app.advisory_inbox episodes --site SITE-2   # R3-03's report
+python3 -m app.advisory_inbox feed --site SITE-2       # and three false flags
 ```
 
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
