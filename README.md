@@ -569,3 +569,11 @@ python3 -m app.native_evidence keys          # generations and retirement window
 ## Repository contents
 
 Markdown planning documents, the PR 1 Python implementation under `app/` with tests under `tests/`, and PR documentation under `docs/`. No open-source license is granted by this repository at this time.
+
+This fork of [`Sehaan-1/batch-passport-india`](https://github.com/Sehaan-1/batch-passport-india)
+carries the work through PR-40/A21. Upstream's `main` was re-pushed on
+2026-12-27 with an earlier form of the same application; the reconciliation, the
+evidence that the fork is a strict superset, and the procedure for repeating the
+check are in [docs/upstream-sync.md](docs/upstream-sync.md). After the merge
+upstream is an **ancestor** of this branch, so later syncs start from a shared
+history instead of 37 conflicted files.
