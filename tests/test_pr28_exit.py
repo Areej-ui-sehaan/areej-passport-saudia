@@ -156,6 +156,36 @@ class TestAcceptanceAndClosure(ExitFixture):
             "SELECT id FROM grants WHERE organisation_id='ORG-EPC-DEMO' "
             "AND revoked_at IS NULL"))
 
+    def test_a_retried_receipt_after_closure_does_not_reopen_the_account(self):
+        """PR-51 (§30 negative): a provider retry is the same receipt, not a second.
+
+        Closing the account is a recorded fact.  A repeated acceptance call from a
+        destination must not put the delivery back to "accepted", must not overwrite
+        the receipt that was already given, and must not claim a second acceptance
+        in the journal.
+        """
+        self.accept_all()
+        closed = exit_delivery.deactivate_account(
+            self.store, self.records, self.delivery["id"],
+            deactivation_ref="Billing closure (fictional)")
+        receipt = next(d for d in closed["destinations"]
+                       if d["destination_role"] == "UTILITY_CUSTODIAN")
+        before = [row["action"] for row in self.store.q(
+            "SELECT action FROM audit_events WHERE entity_type='exit_delivery'")]
+        retried = exit_delivery.record_acceptance(
+            self.store, self.records, self.delivery["id"],
+            acceptance_ref="Utility receipt, retried (fictional)",
+            destination_role="UTILITY_CUSTODIAN")
+        self.assertEqual(retried["status"], "account_closed")
+        self.assertTrue(retried["deactivated_at"])
+        held = next(d for d in retried["destinations"]
+                    if d["destination_role"] == "UTILITY_CUSTODIAN")
+        self.assertEqual(held["acceptance_ref"], receipt["acceptance_ref"])
+        self.assertEqual(held["accepted_at"], receipt["accepted_at"])
+        after = [row["action"] for row in self.store.q(
+            "SELECT action FROM audit_events WHERE entity_type='exit_delivery'")]
+        self.assertEqual(after, before)
+
     def test_custodian_verifies_after_the_billed_account_closes(self):
         self.accept_all()
         exit_delivery.deactivate_account(

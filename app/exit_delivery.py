@@ -386,6 +386,7 @@ def record_acceptance(store: Store, actor: Actor, delivery_id, *,
                        "Only the destination organisation can accept its copy.",
                        next_actions=["ACCEPT_FROM_DESTINATION_ACCOUNT"])
     now = now_iso()
+    fresh = 0
     with store.tx() as conn:
         for row in mine:
             if row["status"] == "accepted":
@@ -394,20 +395,28 @@ def record_acceptance(store: Store, actor: Actor, delivery_id, *,
                 "UPDATE exit_delivery_destinations SET status='accepted', "
                 "accepted_by_person=?, accepted_at=?, acceptance_ref=? WHERE id=?",
                 (actor.person_id, now, acceptance_ref, row["id"]))
+            fresh += 1
         remaining = conn.execute(
             "SELECT COUNT(*) AS n FROM exit_delivery_destinations WHERE delivery_id=? "
             "AND status!='accepted'", (delivery_id,)).fetchone()["n"]
-        status = "accepted" if remaining == 0 else "delivered"
+        if delivery["deactivated_at"]:
+            # A receipt that arrives after closure is a retry, not a reopening.
+            # The account closed on a recorded fact; a repeated provider call
+            # cannot put it back to "accepted" (PRD §16, A09/A13 negatives).
+            status = "account_closed"
+        else:
+            status = "accepted" if remaining == 0 else "delivered"
         conn.execute("UPDATE exit_deliveries SET status=? WHERE id=?",
                      (status, delivery_id))
-        store.append_event(conn, organisation_id=actor.acting_org_id,
-                           project_id=delivery["project_id"],
-                           actor_person_id=actor.person_id,
-                           action="EXIT_DELIVERY_ACCEPTED",
-                           entity_type="exit_delivery", entity_id=delivery_id,
-                           payload={"acceptance_ref": acceptance_ref,
-                                    "destination_org_id": actor.acting_org_id,
-                                    "remaining": remaining})
+        if fresh:
+            store.append_event(conn, organisation_id=actor.acting_org_id,
+                               project_id=delivery["project_id"],
+                               actor_person_id=actor.person_id,
+                               action="EXIT_DELIVERY_ACCEPTED",
+                               entity_type="exit_delivery", entity_id=delivery_id,
+                               payload={"acceptance_ref": acceptance_ref,
+                                        "destination_org_id": actor.acting_org_id,
+                                        "remaining": remaining})
     return _public(store, _delivery_or_404(store, delivery_id))
 
 
