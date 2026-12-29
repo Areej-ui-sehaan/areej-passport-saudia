@@ -1334,8 +1334,8 @@ def render_field_page() -> str:
     <table id="receipt-channels">
       <caption>Official channels for this site</caption>
       <thead><tr><th scope="col">Purpose</th><th scope="col">Channel</th>
-        <th scope="col">Reference</th></tr></thead>
-      <tbody><tr><td>—</td><td>—</td><td>Nothing is loaded yet.</td></tr></tbody>
+        <th scope="col">Reference</th><th scope="col">Version and date</th></tr></thead>
+      <tbody><tr><td>—</td><td>—</td><td>Nothing is loaded yet.</td><td>—</td></tr></tbody>
     </table>
   </section>
 </section>
@@ -1365,7 +1365,10 @@ async function loadReceipt(event) {
     fill("#receipt-case", data.batch_id);
     fill("#receipt-revision", data.revision_no);
     fill("#receipt-quantity", data.quantity_litres ? data.quantity_litres + " L" : "");
-    fill("#receipt-leading", data.status);
+    // A21: offline, the status is a record and the screen must say so — the
+    // value alone would read as permission to discharge.
+    fill("#receipt-leading", data.status_state === "RECORDED_ONLY"
+      ? data.strings.recorded_only_label + ": " + data.status : data.status);
     fill("#receipt-basis", data.basis_label);
     fill("#receipt-connection", data.stale ? data.strings.offline_notice
                                            : "Connected");
@@ -1394,15 +1397,26 @@ async function loadReceipt(event) {
       li.textContent = data.strings.duty_contact_label + ": " +
         data.duty_contact.group_label + " — " + data.duty_contact.channel +
         " " + data.duty_contact.contact_ref;
+    } else if (data.duty_contact.next) {
+      // Nobody is staffed, but the user can still find someone: name the
+      // window rather than leaving the line empty.
+      li.textContent = data.strings.next_window_label + ": " +
+        data.duty_contact.next.opens_at_local + " — " +
+        data.duty_contact.next.contact.group_label + " " +
+        data.duty_contact.next.contact.channel + " " +
+        data.duty_contact.next.contact.contact_ref;
     } else {
       li.textContent = data.strings.no_duty_contact;
     }
     contact.appendChild(li);
     const rows = data.official_channels.map((row) =>
       '<tr><th scope="row">' + esc(row.purpose) + "</th><td>" +
-      esc(row.channel) + "</td><td>" + esc(row.reference) + "</td></tr>");
+      esc(row.channel) + "</td><td>" + esc(row.reference) + "</td><td>" +
+      esc(row.version_label + " · " + row.checked_at) +
+      (row.stale ? " (" + esc(data.strings.channel_checked_label) +
+        " — stale)" : "") + "</td></tr>");
     $("#receipt-channels tbody").innerHTML = rows.length ? rows.join("") :
-      "<tr><td>—</td><td>—</td><td>No channel is declared.</td></tr>";
+      '<tr><td>—</td><td>—</td><td>No channel is declared.</td><td>—</td></tr>';
     announce((offline ? "OFFLINE " : "RECEIPT ") + data.strings.receipt_title +
       " for case " + data.batch_id + ". " +
       (data.permission_indicators.length
