@@ -35,6 +35,7 @@ from .http_pr32 import Pr32Handlers
 from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
+from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
 from .http_workflow import WorkflowHandlers
 from .errors import ApiError, concealed_not_found, validation
@@ -51,7 +52,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
-             SignedHistoryHandlers):
+             SignedHistoryHandlers, ShadowObservationHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -458,6 +459,15 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.signed_history_snapshot)
         r("GET", "/v1/projects/{project_id}/signed-history/g3",
           self.signed_history_g3_evidence)
+        # PR-45 (§32 / G4): the shadow observation — the incident clocks, the
+        # offline receipt, the contact drill, the notification clocks in force,
+        # language comprehension, tested fallbacks and the unresolved register.
+        r("POST", "/v1/projects/{project_id}/shadow-observation",
+          self.record_shadow_observation)
+        r("GET", "/v1/projects/{project_id}/shadow-observation",
+          self.shadow_observation_snapshot)
+        r("GET", "/v1/projects/{project_id}/shadow-observation/g4",
+          self.shadow_observation_g4_evidence)
         r("GET", "/v1/projects/{project_id}/structure-template",
           self.structure_template)
         r("POST", "/v1/projects/from-template", self.create_from_template)
@@ -626,7 +636,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-44", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-45", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

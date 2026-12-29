@@ -151,3 +151,17 @@ def complete_signed_history(store: Store, project: str | None = None,
         signing.verify_withdrawal(store, records, withdrawal["id"])
     return signed_history.record_signed_history(
         store, records, project_id=project, batch_id=batch)
+
+
+def complete_shadow_observation(store: Store, project: str | None = None,
+                                batch: str | None = None) -> dict:
+    """A complete G4 shadow-observation record: the running arrangements observed
+    — the incident clocks, the offline receipt, the contact drill, the
+    notification clocks in force, every locale, the tested fallbacks and the
+    open issues — with no failing item."""
+    from app import shadow_observation
+    project = project or project_id(store)
+    batch = batch or store.q1("SELECT id FROM batches WHERE project_id=? "
+                              "ORDER BY id LIMIT 1", (project,))["id"]
+    return shadow_observation.record_shadow_observation(
+        store, actor(store, FARAH), project_id=project, batch_id=batch)

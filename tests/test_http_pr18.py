@@ -58,7 +58,7 @@ class TestPr18Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-44")
+        self.assertEqual(body["release"], "pr-45")
 
     def test_date_bound_hold_over_http_covers(self):
         preparer_tok = self.dev_token(ASHA, EPC_ORG)

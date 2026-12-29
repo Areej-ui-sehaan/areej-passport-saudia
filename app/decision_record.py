@@ -158,6 +158,9 @@ GATES = {
         "items": ("a20_result", "a21_result", "contact_drill",
                   "applicable_notification_clocks", "language_comprehension",
                   "availability_fallback", "unresolved_issues_register"),
+        # G4's items are observations of the running arrangements (PR-45); the
+        # gate cites the record that says what the observation saw.
+        "requires_refs": True,
     },
     "G5": {
         "name": "next project",
@@ -852,6 +855,7 @@ _REF_GATE_SOURCES = {
     "G1": {"table": "discovery_records", "module": "discovery"},
     "G2": {"table": "workflow_records", "module": "workflow"},
     "G3": {"table": "signed_history_records", "module": "signed_history"},
+    "G4": {"table": "shadow_observation_records", "module": "shadow_observation"},
 }
 
 
@@ -897,9 +901,10 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
     if spec is not None:
         # A gate whose items are facts cites records: they must exist, be the
         # project's current record, and still carry every fact the gate attests.
-        from . import discovery, signed_history, workflow
+        from . import discovery, shadow_observation, signed_history, workflow
         module = {"discovery": discovery, "workflow": workflow,
-                  "signed_history": signed_history}[spec["module"]]
+                  "signed_history": signed_history,
+                  "shadow_observation": shadow_observation}[spec["module"]]
         refs = sorted({entry["ref"] for entry in resolved})
         current_row = module._current_record_row(store, project_id)
         current = current_row["id"] if current_row is not None else None
@@ -939,7 +944,7 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
                         code="G2_EVIDENCE_INCOMPLETE", gate="G2",
                         record_id=ref, failing_items=failing,
                         owners=list(definition["signers"]))
-            else:
+            elif definition["gate"] == "G3":
                 not_run = json.loads(row["not_run_json"] or "[]")
                 if not_run:
                     raise validation(
@@ -955,6 +960,21 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
                         "archive is work to do, not a result to sign.",
                         code="G3_EVIDENCE_INCOMPLETE", gate="G3",
                         record_id=ref, failing_items=failing,
+                        owners=list(definition["signers"]))
+            else:
+                # G4 follows G2's rule: an observation that examined nothing is
+                # named in `nothing_checked` and does not block — an incident
+                # that has not happened cannot be observed.  What does block is
+                # an arrangement the observation watched fail.
+                failing = json.loads(row["failing_items_json"] or "[]")
+                if failing:
+                    raise validation(
+                        "The shadow-observation record has failing items; an "
+                        "arrangement that failed is work to do, not a result to "
+                        "sign.", code="G4_EVIDENCE_INCOMPLETE", gate="G4",
+                        record_id=ref, failing_items=failing,
+                        nothing_checked=json.loads(
+                            row["nothing_checked_json"] or "[]"),
                         owners=list(definition["signers"]))
     return resolved
 
@@ -1417,6 +1437,12 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
     signed_history_record = signed_history.record_signed_history(
         store, _actor_for(store, KABIR), project_id=project_id, batch_id=batch_id)
 
+    # 4a4. G4's seven items are observations of the running arrangements (PR-45);
+    # the gate cites the record of the observation rather than the item names.
+    from . import shadow_observation
+    observation_record = shadow_observation.record_shadow_observation(
+        store, actor, project_id=project_id, batch_id=batch_id)
+
     # 4b. the gates, each signed by the accountable reviewer.
     projects.set_party(store, actor, project_id, "ehs_lead", {
         "organisation_id": EPC_ORG,
@@ -1433,28 +1459,21 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
                   ("G4", MEERA, "utility_decision_officer"),
                   ("G5", MEERA, "utility_decision_officer"),
                   ("G5", KABIR, "records_officer")]
+    cited = {"G1": (discovery_record, "discovery_record"),
+             "G2": (workflow_record, "workflow_record"),
+             "G3": (signed_history_record, "signed_history_record"),
+             "G4": (observation_record, "shadow_observation_record")}
     for gate, person, role in signatures:
-        record_gate_evidence(store, _actor_for(store, person),
-                             release_ref="REL-REPLAY", gate=gate,
-                             items=list(GATES[gate]["items"]),
-                             evidence_items=(
-                                 [{"item": item,
-                                   "ref": discovery_record["record_id"],
-                                   "kind": "discovery_record"}
-                                  for item in GATES[gate]["items"]]
-                                 if gate == "G1" else
-                                 [{"item": item,
-                                   "ref": workflow_record["record_id"],
-                                   "kind": "workflow_record"}
-                                  for item in GATES[gate]["items"]]
-                                 if gate == "G2" else
-                                 [{"item": item,
-                                   "ref": signed_history_record["record_id"],
-                                   "kind": "signed_history_record"}
-                                  for item in GATES[gate]["items"]]
-                                 if gate == "G3" else None),
-                             evidence_ref=f"{gate}-evidence (fictional)",
-                             signer_role=role, project_id=project_id)
+        record, kind = cited.get(gate, (None, None))
+        record_gate_evidence(
+            store, _actor_for(store, person),
+            release_ref="REL-REPLAY", gate=gate,
+            items=list(GATES[gate]["items"]),
+            evidence_items=([{"item": item, "ref": record["record_id"],
+                              "kind": kind} for item in GATES[gate]["items"]]
+                            if record is not None else None),
+            evidence_ref=f"{gate}-evidence (fictional)",
+            signer_role=role, project_id=project_id)
     ready = release_state(store, actor, "REL-REPLAY")
 
     # 5. a new state invalidates the evidence and demands A14–A21 again.
