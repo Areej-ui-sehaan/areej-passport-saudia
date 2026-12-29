@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1103 automated tests
+python3 -m unittest discover -s tests -v          # 1140 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -494,6 +494,35 @@ reliance while open and stay in the history after they are resolved
 ```bash
 python3 -m app.evidence a18                 # the acceptance replay: out of scope, preserved, refused
 python3 -m app.evidence verdict CERT-… --evidence EVD-… --matrix WASTEWATER --as-of 2026-10-07T11:10:00Z
+```
+
+## Implementation — PR 38: four kinds of artefact and a support inventory that is not a certificate
+
+[docs/pr-38.md](docs/pr-38.md) covers PRD §10's electronic-evidence package and
+A19. Native signed evidence, provider proof, regulator-issued documents and party
+attestations are four kinds with four trust paths: a party can only attest for
+itself, and a contractor importing an authority's order is its **recorder**, never
+its issuer — naming its own organisation is refused (`RECORDER_CANNOT_BE_ISSUER`)
+and the attempt is **kept** in `artefact_refusals` so the inventory can list it.
+Verification is independent (`VERIFIER_MUST_DIFFER`), so "may not verify" and
+"must not verify your own work" stay different answers. **Keys rotate**
+(`POST /v1/signing-keys/rotate`, with a required basis, recorded generations, and
+retirement kept as a validity window rather than a revocation): re-exporting the
+same committed sequence after a rotation reproduces the signed content digest
+exactly and differs only in the signature, while the earlier package still
+verifies under its archived key. **Source-device facts** are stored per field with
+a declared source, so absent (`NOT_SUPPLIED`), unsourced (`NO_DECLARED_SOURCE`)
+and unstructured (`UNSTRUCTURED_DECLARATION`) stay unknown with a reason and are
+never inferred. The **section 63 support inventory** follows the PRD's four
+components (origin, production, integrity, certificate support) with each
+limitation beside the facts it limits, states `certification.claimed: false` and
+`execution_status: NOT_EXECUTED`, and travels inside the export as signed content
+([docs/pr-38.md](docs/pr-38.md), ADR 52).
+
+```bash
+python3 -m app.native_evidence a19           # import, refusal, rotation, unknown device facts
+python3 -m app.native_evidence inventory --revision REV-… --json
+python3 -m app.native_evidence keys          # generations and retirement windows, never secrets
 ```
 
 ## Repository contents

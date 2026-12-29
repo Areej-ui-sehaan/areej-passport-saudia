@@ -752,6 +752,7 @@ from .schema_pr34 import PR34_COLUMNS
 from .schema_pr35 import PR35_COLUMNS
 from .schema_pr36 import PR36_COLUMNS, PR36_SCHEMA
 from .schema_pr37 import PR37_COLUMNS, PR37_SCHEMA
+from .schema_pr38 import (PR38_COLUMNS, PR38_SCHEMA, PR38_SIGNER_KEYS_REBUILD)
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
@@ -765,6 +766,7 @@ SCHEMA += PR39_SCHEMA
 SCHEMA += PR40_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
+SCHEMA += PR38_SCHEMA
 SCHEMA += ITER6_SCHEMA
 SCHEMA += PR05_SCHEMA
 SCHEMA += PR07_SCHEMA
@@ -787,6 +789,7 @@ class Store:
             self.conn.execute("PRAGMA journal_mode = WAL")
         self.conn.executescript(SCHEMA)
         self.conn.commit()
+        self._rebuild_signer_keys()
         self._ensure_columns("batch_quantities", BATCH_QUANTITY_COLUMNS)
         self._ensure_columns("samples", SAMPLE_COLUMNS)
         self._ensure_columns("custody_handoffs", CUSTODY_HANDOFF_COLUMNS)
@@ -820,6 +823,24 @@ class Store:
             self._ensure_columns(table, columns)
         for table, columns in PR37_COLUMNS.items():
             self._ensure_columns(table, columns)
+        for table, columns in PR38_COLUMNS.items():
+            self._ensure_columns(table, columns)
+
+    def _rebuild_signer_keys(self):
+        """Drop `signer_keys`' UNIQUE(org_id, purpose) so a key can be rotated.
+
+        SQLite cannot alter a table constraint, so the table is rebuilt and every
+        row carried across unchanged.  No foreign key references `signer_keys`
+        (packages and timestamps store the key id as a plain column), so the
+        rebuild cannot orphan a row.  A no-op once the table is already rebuilt
+        and on a database created by this version.
+        """
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type='table'"
+                                " AND name='signer_keys'").fetchone()
+        if not row or "UNIQUE(org_id, purpose)" not in (row[0] or "").replace("\n", " "):
+            return
+        self.conn.executescript(PR38_SIGNER_KEYS_REBUILD)
+        self.conn.commit()
 
     def _ensure_columns(self, table, columns):
         """Additive, idempotent column migration (ADR 11).  ``table`` and

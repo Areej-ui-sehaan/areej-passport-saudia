@@ -312,6 +312,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             lambda a, p, q, b: (200, native_evidence.get_signed_artefact(self.store, a, p["artefact_id"])))
         r("POST", "/v1/signed-artefacts/{artefact_id}/verify", self.verify_artefact)
         r("GET", "/v1/section63-inventory", self.section63_inventory)
+        r("POST", "/v1/external-orders", self.import_external_order)
+        r("GET", "/v1/signing-keys", self.list_signing_keys)
+        r("POST", "/v1/signing-keys/rotate", self.rotate_signing_key)
         # PR-4 (Iteration 6): current status, holds, escalation (PR-17/18/19)
         r("GET", "/v1/batches/{batch_id}/status", self.batch_status)
         r("GET", "/v1/statuses", self.list_statuses)
@@ -1007,11 +1010,45 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             media_type=body.get("media_type") or "",
             provider_ref=body.get("provider_ref") or "",
             certificate_chain_digest=body.get("certificate_chain_digest") or "",
-            device_facts=body.get("device_facts") or "unknown",
+            device_facts=body.get("device_facts"),
+            device_facts_source=body.get("device_facts_source") or "",
+            issuer_identity_source=body.get("issuer_identity_source") or "",
+            received_via=body.get("received_via") or "",
+            order_ref=body.get("order_ref") or "",
+            order_issued_at=body.get("order_issued_at"),
             evidence_file_id=body.get("evidence_file_id"),
             signature_id=body.get("signature_id"),
             batch_revision_id=body.get("batch_revision_id"),
             note=body.get("note") or "")
+
+    def import_external_order(self, actor, params, query, body):
+        return 201, native_evidence.import_external_order(
+            self.store, actor, issuer_org_id=body.get("issuer_org_id"),
+            order_ref=body.get("order_ref") or "",
+            received_via=body.get("received_via") or "",
+            raw_content=body.get("raw_content"),
+            raw_digest=body.get("raw_digest"),
+            issuer_ref=body.get("issuer_ref") or "",
+            order_issued_at=body.get("order_issued_at"),
+            media_type=body.get("media_type") or "application/pdf",
+            device_facts=body.get("device_facts"),
+            device_facts_source=body.get("device_facts_source") or "",
+            issuer_identity_source=body.get("issuer_identity_source") or "",
+            batch_revision_id=body.get("batch_revision_id"),
+            note=body.get("note") or "")
+
+    # ------------------------------------------------ PR-38 signing key rotation
+    def list_signing_keys(self, actor, params, query, body):
+        return 200, export_package.signing_key_history(
+            self.store, actor, org_id=query.get("org_id") or None,
+            purpose=query.get("purpose") or None)
+
+    def rotate_signing_key(self, actor, params, query, body):
+        return 201, export_package.rotate_signing_key(
+            self.store, actor, org_id=body.get("org_id") or None,
+            purpose=body.get("purpose") or export_package.PACKAGE_PURPOSE,
+            basis_ref=body.get("basis_ref") or "",
+            effective_from=body.get("effective_from"))
 
     def verify_artefact(self, actor, params, query, body):
         return 200, native_evidence.verify_signed_artefact(
