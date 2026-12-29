@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1069 automated tests
+python3 -m unittest discover -s tests -v          # 1103 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -466,6 +466,34 @@ too ([docs/pr-36.md](docs/pr-36.md), ADR 50).
 ```bash
 python3 -m app.transport replay       # the A17 trip from zero: 700 L, unexplained 0, closes yes
 python3 -m app.transport reconcile    # the seeded pilot's custody ledger and trips
+```
+
+## Implementation — PR 37: Lab scope, recognition, and records that are not handovers
+
+[docs/pr-37.md](docs/pr-37.md) describes PRD §13/§09's laboratory row and A18.
+Three questions that look like one are answered separately from different bodies
+of facts. **Scope**: does a verified certificate cover the reported matrix?
+**Recognition**: was the *laboratory* recognised for that matrix on the date the
+sample was analysed — answered by a register the platform holds
+(`laboratories` + `laboratory_recognitions`, withdrawable by an independent
+officer), not by the certificate's letterhead. **Record kind**: for a statutory
+requirement, is there a record under a named provision
+(`official_references` with `statutory_basis`, issuer, reference and exceptions)?
+A contractual custody chain is stored as exactly that and refused as
+`CUSTODY_RECORD_IS_NOT_A_STATUTORY_RECORD`, never folded in. All three are
+checked at the **sampling or test date** (`sampled_at`/`tested_at`, with
+`as_of_basis` reported), not at the date the paperwork moved. Verification is
+independent: `403 VERIFIER_MUST_DIFFER` when the verifier recorded the report or
+the certificate. A valid certificate whose scope excludes the matrix leaves the
+report preserved (`original_bytes_retained`, digest, result text, failed
+attestation) and the mandatory test failing with `LAB_SCOPE_NOT_ESTABLISHED`.
+Documented **deficiencies** are their own rows with a code catalogue: they block
+reliance while open and stay in the history after they are resolved
+([docs/pr-37.md](docs/pr-37.md), ADR 51).
+
+```bash
+python3 -m app.evidence a18                 # the acceptance replay: out of scope, preserved, refused
+python3 -m app.evidence verdict CERT-… --evidence EVD-… --matrix WASTEWATER --as-of 2026-10-07T11:10:00Z
 ```
 
 ## Repository contents

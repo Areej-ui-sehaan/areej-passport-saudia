@@ -218,6 +218,20 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/evidence-files/{evidence_id}/scan-status", self.set_scan_status)
         r("POST", "/v1/evidence-files/{evidence_id}/review-status", self.set_review_status)
         r("GET", "/v1/evidence-files/{evidence_id}/diff", self.diff_evidence)
+        r("POST", "/v1/laboratories", self.record_laboratory)
+        r("GET", "/v1/laboratories", self.list_laboratories)
+        r("GET", "/v1/laboratories/{laboratory_id}",
+          lambda a, p, q, b: (200, evidence.get_laboratory(self.store, a,
+                                                           p["laboratory_id"])))
+        r("POST", "/v1/laboratories/{laboratory_id}/withdraw-recognition",
+          self.withdraw_laboratory_recognition)
+        r("POST", "/v1/official-references", self.record_official_reference)
+        r("POST", "/v1/deficiencies", self.record_deficiency)
+        r("GET", "/v1/deficiencies/{deficiency_id}",
+          lambda a, p, q, b: (200, evidence.get_deficiency(self.store, a,
+                                                           p["deficiency_id"])))
+        r("POST", "/v1/deficiencies/{deficiency_id}/resolve",
+          self.resolve_deficiency)
         r("POST", "/v1/lab-certificates", self.record_lab_certificate)
         r("GET", "/v1/lab-certificates/{certificate_id}",
             lambda a, p, q, b: (200, evidence.get_lab_certificate(self.store, a, p["certificate_id"])))
@@ -1138,7 +1152,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             file_length=body.get("file_length"),
             batch_revision_id=body.get("batch_revision_id"),
             supersedes_id=body.get("supersedes_id"),
-            immutable_version=body.get("immutable_version"))
+            immutable_version=body.get("immutable_version"),
+            sampled_at=body.get("sampled_at"),
+            tested_at=body.get("tested_at"))
         return (200 if out.get("duplicate") else 201), out
 
     def list_evidence_files(self, actor, params, query, body):
@@ -1164,7 +1180,51 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             source_checked=body.get("source_checked") or "",
             reviewer=body.get("reviewer") or "",
             discrepancy=body.get("discrepancy") or "",
-            follow_up=body.get("follow_up") or "")
+            follow_up=body.get("follow_up") or "",
+            laboratory_id=body.get("laboratory_id"),
+            accreditation_ref=body.get("accreditation_ref") or "")
+
+    def record_laboratory(self, actor, params, query, body):
+        return 201, evidence.record_laboratory(
+            self.store, actor, name=body.get("name"),
+            accreditation_ref=body.get("accreditation_ref"),
+            scopes=body.get("scopes") or [],
+            recognised_from=body.get("recognised_from"),
+            recognised_to=body.get("recognised_to"),
+            organisation_id=body.get("organisation_id"))
+
+    def list_laboratories(self, actor, params, query, body):
+        return 200, {"items": evidence.list_laboratories(self.store, actor)}
+
+    def withdraw_laboratory_recognition(self, actor, params, query, body):
+        return 200, evidence.withdraw_laboratory_recognition(
+            self.store, actor, params["laboratory_id"],
+            basis_ref=body.get("basis_ref") or "")
+
+    def record_official_reference(self, actor, params, query, body):
+        return 201, evidence.record_official_reference(
+            self.store, actor,
+            requirement_kind=body.get("requirement_kind") or "statutory",
+            reference=body.get("reference"),
+            statutory_basis=body.get("statutory_basis") or "",
+            issuer_ref=body.get("issuer_ref") or "",
+            issued_at=body.get("issued_at"),
+            exceptions_text=body.get("exceptions") or body.get("exceptions_text") or "",
+            document_digest=body.get("document_digest") or "",
+            evidence_id=body.get("evidence_id"),
+            batch_id=body.get("batch_id"))
+
+    def record_deficiency(self, actor, params, query, body):
+        return 201, evidence.record_deficiency(
+            self.store, actor, subject_type=body.get("subject_type") or "evidence",
+            subject_id=body.get("subject_id"), code=body.get("code"),
+            reason=body.get("reason") or "", detail=body.get("detail") or "",
+            source_ref=body.get("source_ref") or "")
+
+    def resolve_deficiency(self, actor, params, query, body):
+        return 200, evidence.resolve_deficiency(
+            self.store, actor, params["deficiency_id"],
+            resolved_by_reference=body.get("resolved_by_reference") or "")
 
     def attest_evidence(self, actor, params, query, body):
         return 201, evidence.attest_evidence(
@@ -1172,7 +1232,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             certificate_id=body.get("certificate_id"),
             matrix_reported=body.get("matrix_reported") or "",
             parameter=body.get("parameter") or "",
-            method=body.get("method") or "")
+            method=body.get("method") or "",
+            sampled_at=body.get("sampled_at") or body.get("as_of"),
+            require_recognition=bool(body.get("require_recognition")))
 
     def mandatory_test(self, actor, params, query, body):
         matrix = query.get("required_matrix") or ""
@@ -1181,7 +1243,9 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         return 200, evidence.mandatory_evidence_test(
             self.store, actor, params["evidence_id"], required_matrix=matrix,
             parameter=query.get("parameter") or "",
-            method=query.get("method") or "")
+            method=query.get("method") or "",
+            requirement_kind=query.get("requirement_kind") or "laboratory_scope",
+            sampled_at=query.get("sampled_at") or None)
 
     # --------------------------------------------------- PR-36 transport --
     def create_consignment(self, actor, params, query, body):
