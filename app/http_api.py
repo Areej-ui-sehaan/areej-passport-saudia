@@ -34,6 +34,7 @@ from .http_pr30 import Pr30Handlers
 from .http_pr32 import Pr32Handlers
 from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
+from .http_decision_record import DecisionRecordHandlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -47,7 +48,7 @@ def dev_mode_enabled() -> bool:
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
-             Pr40Handlers):
+             Pr40Handlers, DecisionRecordHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -410,6 +411,29 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/field/bundles", self.issue_field_bundle)
         r("POST", "/v1/field/bundles/{bundle_id}/verify",
           self.verify_field_bundle)
+        # PR-41 (§32): the minimum production decision record — one row per
+        # required decision, the standing basis a row may lean on, and gate
+        # evidence recorded by the owner accountable for it.
+        r("GET", "/v1/cases/{batch_id}/decision-record",
+          self.case_decision_record)
+        r("POST", "/v1/cases/{batch_id}/decision-record/rows",
+          self.record_decision_row)
+        r("GET", "/v1/cases/{batch_id}/decision-summary",
+          self.case_decision_summary)
+        r("POST", "/v1/standing-determinations",
+          self.declare_standing_determination)
+        r("GET", "/v1/projects/{project_id}/standing-determinations",
+          self.list_standing_determinations)
+        r("GET", "/v1/release-gates", self.gate_definitions)
+        r("GET", "/v1/release-gates/rerun", self.rerun_matrix)
+        r("POST", "/v1/releases/{release_ref}/gates/{gate}/evidence",
+          self.record_gate_evidence)
+        r("GET", "/v1/releases/{release_ref}", self.release_state)
+        r("POST", "/v1/releases/{release_ref}/triggers",
+          self.record_release_trigger)
+        r("GET", "/v1/projects/{project_id}/structure-template",
+          self.structure_template)
+        r("POST", "/v1/projects/from-template", self.create_from_template)
         # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
         # roster, tested fallbacks and the alarm that blocks new reliance.
         r("GET", "/v1/operations/checks", self.operations_checks)
@@ -575,7 +599,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-40", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-41", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
