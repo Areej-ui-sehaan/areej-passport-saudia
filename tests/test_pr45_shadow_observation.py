@@ -254,7 +254,7 @@ class TestTheContactDrill(ShadowObservationFixture):
             expected="The duty number answers and names the security lead.",
             observed="Answered on the first ring; security lead named.",
             evidence_ref="Call log TEST-1 (fictional)",
-            approver="Security owner (fictional)", release="pr-45")
+            approver="Security owner (fictional)", release="pr-46")
         record = self.observe()
         self.assertEqual(record["by_item"]["contact_drill"]["verdict"], "PASS",
                          record["by_item"]["contact_drill"]["failed"])

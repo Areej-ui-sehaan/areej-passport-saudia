@@ -21,9 +21,9 @@ from app import cases, decision_record as dr, discovery, projects, submissions
 from app.errors import ApiError
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       ROHAN, UTIL_ORG)
-from tests.support import (actor, complete_shadow_observation,
-                           complete_signed_history, complete_workflow,
-                           project_id, seeded_store)
+from tests.support import (actor, complete_next_project,
+                           complete_shadow_observation, complete_signed_history,
+                           complete_workflow, project_id, seeded_store)
 
 DEST = "Utility review desk (fictional)"
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
@@ -363,8 +363,19 @@ class TestGateEvidenceByOwner(RecordFixture):
                 self.store, self.pid, self.batch_id)
         return self._observation
 
+    def next_project_record(self):
+        """A complete G5 next-project record to cite (PR-46)."""
+        if getattr(self, "_next_project", None) is None:
+            self._next_project = complete_next_project(self.store, self.pid)
+        return self._next_project
+
     def sign(self, gate, who, role=None, items=None, ref=None, release="REL-1",
              evidence_items=None):
+        if gate == "G5" and evidence_items is None:
+            record = self.next_project_record()
+            evidence_items = [{"item": item, "ref": record["record_id"],
+                               "kind": "next_project_record"}
+                              for item in dr.GATES["G5"]["items"]]
         if gate == "G4" and evidence_items is None:
             record = self.shadow_observation_record()
             evidence_items = [{"item": item, "ref": record["record_id"],

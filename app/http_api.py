@@ -35,6 +35,7 @@ from .http_pr32 import Pr32Handlers
 from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
+from .http_next_project import NextProjectHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
 from .http_workflow import WorkflowHandlers
@@ -52,7 +53,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
-             SignedHistoryHandlers, ShadowObservationHandlers):
+             SignedHistoryHandlers, ShadowObservationHandlers,
+             NextProjectHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -468,6 +470,18 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.shadow_observation_snapshot)
         r("GET", "/v1/projects/{project_id}/shadow-observation/g4",
           self.shadow_observation_g4_evidence)
+        # PR-46 (§32 / G5): the next project — exact case counts by participation
+        # mode, measured burden, price realised and the next project's policy.
+        r("POST", "/v1/projects/{project_id}/next-project/terms",
+          self.declare_next_project_terms)
+        r("POST", "/v1/projects/{project_id}/burden", self.record_burden)
+        r("GET", "/v1/projects/{project_id}/burden", self.list_burden)
+        r("POST", "/v1/projects/{project_id}/next-project",
+          self.record_next_project)
+        r("GET", "/v1/projects/{project_id}/next-project",
+          self.next_project_snapshot)
+        r("GET", "/v1/projects/{project_id}/next-project/g5",
+          self.next_project_g5_evidence)
         r("GET", "/v1/projects/{project_id}/structure-template",
           self.structure_template)
         r("POST", "/v1/projects/from-template", self.create_from_template)
@@ -636,7 +650,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-45", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-46", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
