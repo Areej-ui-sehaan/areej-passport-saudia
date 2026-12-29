@@ -9,7 +9,7 @@ owns it.
 """
 import unittest
 
-from app import decision_record as dr, projects
+from app import decision_record as dr, discovery, projects
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       UTIL_ORG)
 from tests.test_http_pr24 import Pr24HttpFixture
@@ -34,6 +34,19 @@ class Pr41HttpFixture(Pr24HttpFixture):
         self.verified_doc = self.store.q1(
             "SELECT id FROM evidence_docs WHERE verified=1 ORDER BY created_at, rowid"
         )["id"]
+        # G1 cites a discovery record (PR-42); without one it cannot be signed.
+        reviewer = __import__("tests.support", fromlist=["actor"]).actor(
+            self.store, FARAH)
+        self.discovery = discovery.record_discovery(
+            self.store, reviewer, project_id=self.pid, phase="PHASE-1",
+            holding_entity_org_id=DEV_ORG, basis_kind="INSTRUMENTS",
+            instrument_ids=[self.store.q1(
+                "SELECT id FROM instruments WHERE instrument_status!='cancelled' "
+                "AND superseded_by_instrument_id IS NULL ORDER BY id LIMIT 1")["id"]],
+            receiver_mode="RECEIVER_LETTER", reporting_route="INDUSTRIAL_NETWORK",
+            reporting_route_channel_id=self.store.q1(
+                "SELECT id FROM field_channels WHERE purpose='records' "
+                "ORDER BY id LIMIT 1")["id"])
 
     def post_row(self, **kw):
         body = {"obligation": "site", "legal_entity_org_id": DEV_ORG,
@@ -52,12 +65,18 @@ class Pr41HttpFixture(Pr24HttpFixture):
                          f"/v1/cases/{self.batch_id}/decision-record/rows",
                          body, token=self.officer_tok)
 
-    def sign(self, gate, token, role):
+    def sign(self, gate, token, role, **kw):
+        body = {"items": list(dr.GATES[gate]["items"]),
+                "evidence_ref": f"{gate} evidence (fictional)",
+                "signer_role": role, "project_id": self.pid}
+        if gate == "G1":
+            body["evidence_items"] = [
+                {"item": item, "ref": self.discovery["record_id"],
+                 "kind": "discovery_record"}
+                for item in dr.GATES["G1"]["items"]]
+        body.update(kw)
         return self.call(
-            "POST", f"/v1/releases/REL-HTTP/gates/{gate}/evidence",
-            {"items": list(dr.GATES[gate]["items"]),
-             "evidence_ref": f"{gate} evidence (fictional)",
-             "signer_role": role, "project_id": self.pid},
+            "POST", f"/v1/releases/REL-HTTP/gates/{gate}/evidence", body,
             token=token)
 
 

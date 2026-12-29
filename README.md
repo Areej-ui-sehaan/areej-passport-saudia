@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1273 automated tests
+python3 -m unittest discover -s tests -v          # 1317 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,33 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 42: G1 discovery, the record the gate is signed against
+
+[docs/pr-42.md](docs/pr-42.md) covers the PRD's **G1, discovery** row. G1 asked
+for six item names; a signature carrying the six strings proved nothing about
+which entity, which phase, which instrument or which route. The six facts are now
+a versioned record (`discovery_records`, `POST /v1/projects/{id}/discovery`) —
+holding entity, phase, basis, receiver mode and accepted route — superseded
+rather than edited, and **G1 cites it**: `evidence_items` carries one reference
+per item, `GET /v1/projects/{id}/discovery/g1` returns the refs to cite, and a
+signature on item names alone is refused (`GATE_EVIDENCE_UNRESOLVED`).
+
+The row's "**or**" is exclusive: instruments *and* an exemption is
+`BASIS_AMBIGUOUS`, neither is `BASIS_MISSING`, and the branch the "or" excludes
+is not counted as a gap. Instruments are resolved against `instruments`
+(`INSTRUMENT_NOT_CURRENT` for cancelled or superseded), the route against PR-34's
+seven routes and the official channels (`REPORTING_ROUTE_CHANNEL_UNSUITABLE` for a
+grievance mailbox, `REPORTING_ROUTE_STALE` when the reference has not been checked
+in a year). A gate citing a superseded record is `GATE_EVIDENCE_STALE` with the
+record that replaced it named; `release_state()` shows what every gate cited
+([docs/pr-42.md](docs/pr-42.md), ADR 56).
+
+```bash
+python3 -m app.discovery pr42                 # the record, the gate, the supersession
+python3 -m app.discovery snapshot --project PRJ-…
+python3 -m app.discovery g1 --project PRJ-…
 ```
 
 ## Implementation — PR 41: the minimum production decision record, and gate evidence by owner

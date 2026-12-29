@@ -17,7 +17,7 @@ site's discharge permissions.
 """
 import unittest
 
-from app import cases, decision_record as dr, projects, submissions
+from app import cases, decision_record as dr, discovery, projects, submissions
 from app.errors import ApiError
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       ROHAN, UTIL_ORG)
@@ -321,10 +321,37 @@ class TestGateEvidenceByOwner(RecordFixture):
             "legal_name_snapshot": "Konkan Data Estates LLP (fictional)",
             "delegation_ref": DELEGATION})
 
-    def sign(self, gate, who, role=None, items=None, ref=None, release="REL-1"):
+    def discovery_record(self, **kw):
+        """A discovery record for G1 to cite (PR-42 made that citation mandatory)."""
+        if getattr(self, "_discovery", None) is None:
+            args = {"project_id": self.pid, "phase": "PHASE-1",
+                    "holding_entity_org_id": DEV_ORG, "basis_kind": "INSTRUMENTS",
+                    "instrument_ids": [self.store.q1(
+                        "SELECT id FROM instruments WHERE "
+                        "instrument_status!='cancelled' AND "
+                        "superseded_by_instrument_id IS NULL ORDER BY id LIMIT 1"
+                    )["id"]],
+                    "receiver_mode": "RECEIVER_LETTER",
+                    "reporting_route": "INDUSTRIAL_NETWORK",
+                    "reporting_route_channel_id": self.store.q1(
+                        "SELECT id FROM field_channels WHERE purpose='records' "
+                        "ORDER BY id LIMIT 1")["id"]}
+            args.update(kw)
+            self._discovery = discovery.record_discovery(
+                self.store, self.reviewer, **args)
+        return self._discovery
+
+    def sign(self, gate, who, role=None, items=None, ref=None, release="REL-1",
+             evidence_items=None):
+        if gate == "G1" and evidence_items is None:
+            record = self.discovery_record()
+            evidence_items = [{"item": item, "ref": record["record_id"],
+                               "kind": "discovery_record"}
+                              for item in dr.GATES["G1"]["items"]]
         return dr.record_gate_evidence(
             self.store, who, release_ref=release, gate=gate,
             items=items if items is not None else list(dr.GATES[gate]["items"]),
+            evidence_items=evidence_items,
             evidence_ref=ref or f"{gate}-evidence (fictional)",
             signer_role=role, project_id=self.pid)
 

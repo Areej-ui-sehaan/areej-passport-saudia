@@ -11,7 +11,7 @@ reports whether the release may go out and which acceptances must be run again.
 """
 from __future__ import annotations
 
-from . import decision_record as record
+from . import decision_record as record, discovery
 from .auth import Actor
 from .db import Store
 
@@ -90,6 +90,8 @@ class DecisionRecordHandlers:
             self.store, actor, release_ref=params["release_ref"],
             gate=params["gate"], items=body.get("items") or [],
             evidence_ref=body.get("evidence_ref") or "",
+            # PR-42: a gate whose items are facts cites the record behind them.
+            evidence_items=body.get("evidence_items"),
             signer_role=body.get("signer_role") or None,
             case_batch_id=body.get("case_batch_id") or None,
             project_id=body.get("project_id") or (query or {}).get("project_id")
@@ -106,6 +108,29 @@ class DecisionRecordHandlers:
 
     def rerun_matrix(self, actor: Actor, params, query, body):
         return 200, record.rerun_matrix()
+
+    # --------------------------------------------------- G1 discovery ---
+    def record_discovery(self, actor: Actor, params, query, body):
+        body = body or {}
+        return 201, discovery.record_discovery(
+            self.store, actor, project_id=params["project_id"],
+            phase=body.get("phase") or "",
+            holding_entity_org_id=body.get("holding_entity_org_id") or "",
+            basis_kind=body.get("basis_kind") or "",
+            instrument_ids=body.get("instrument_ids") or [],
+            exemption_ref=body.get("exemption_ref") or "",
+            exemption_basis=body.get("exemption_basis") or "",
+            receiver_mode=body.get("receiver_mode") or "",
+            reporting_route=body.get("reporting_route") or "",
+            reporting_route_channel_id=body.get("reporting_route_channel_id") or "",
+            effective_from=body.get("effective_from") or None)
+
+    def discovery_snapshot(self, actor: Actor, params, query, body):
+        return 200, discovery.discovery_snapshot(self.store, actor,
+                                                 params["project_id"])
+
+    def discovery_g1_evidence(self, actor: Actor, params, query, body):
+        return 200, discovery.g1_evidence(self.store, actor, params["project_id"])
 
     # -------------------------------------------------- structure reuse ---
     def structure_template(self, actor: Actor, params, query, body):

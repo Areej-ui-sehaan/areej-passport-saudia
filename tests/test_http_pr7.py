@@ -23,7 +23,7 @@ class TestPr7Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-41")
+        self.assertEqual(body["release"], "pr-42")
 
     def test_client_access_flag_is_ignored_derived_from_actor(self):
         rev = self._restricted_revision()
