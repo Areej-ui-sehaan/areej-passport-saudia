@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from app import auth
 from app.db import Store
-from app.seed import (ASHA, DEMO_PEOPLE, FARAH, KABIR, MEERA, NIKHIL, ROHAN,
-                      seed_demo)
+from app.seed import (ASHA, DEMO_PEOPLE, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
+                      ROHAN, seed_demo)
 
 
 def seeded_store() -> Store:
@@ -151,6 +151,55 @@ def complete_signed_history(store: Store, project: str | None = None,
         signing.verify_withdrawal(store, records, withdrawal["id"])
     return signed_history.record_signed_history(
         store, records, project_id=project, batch_id=batch)
+
+
+def next_policy(store: Store, policy_key: str) -> dict:
+    """The next project's policy: drafted by one person, approved by another."""
+    from app import policies
+    creator = actor(store, MEERA)
+    approver = actor(store, ROHAN)
+    policy = policies.create_policy_version(
+        store, creator, policy_key=policy_key, jurisdiction="IN-MH (fictional)",
+        instrument_ref="Consent for the next site (fictional)",
+        change_reason="Policy for the next project (fictional)",
+        rules=[{"rule_code": "NEXT-QTY", "clause_ref": "Condition 4 (fictional)",
+                "stage": "SUBMISSION", "checklist": "shared",
+                "severity": "mandatory", "evaluator_kind": "QUANTITY_PRESENT",
+                "required_evidence": "A measured opening quantity.",
+                "reason_text": "The next project starts from its own quantities.",
+                "resolver": "utility_reviewer", "params": {},
+                "test_cases": [{"name": "12 kL opens the case",
+                                "expected_outcome": "satisfied"}]}])
+    policies.submit_for_approval(store, creator, policy["id"])
+    return policies.approve_policy(store, approver, policy["id"])
+
+
+def complete_next_project(store: Store, project: str | None = None) -> dict:
+    """A complete G5 next-project record: a next project built from this one's
+    template, an independently approved policy, an agreed price, and measured
+    effort on every case."""
+    from app import decision_record as dr, next_project
+    project = project or project_id(store)
+    admin = actor(store, FARAH)
+    created = dr.create_from_template(
+        store, admin,
+        template=dr.structure_template(store, admin, project),
+        name="Next site (fixture)", programme="IN-MH-TTC-DEMO-2")
+    policy = next_policy(store, "IN-MH-TTC-DEMO-2:COMMISSIONING")
+    next_project.declare_terms(
+        store, admin, project_id=project,
+        next_project_id=created["project"]["id"],
+        policy_version_id=policy["id"], price_basis="PER_CASE",
+        price_amount_inr="1200.00",
+        price_basis_ref="Pilot rate card R-2 (fictional)",
+        receiver_mode="RECEIVER_LETTER")
+    for row in store.q("SELECT id FROM batches WHERE project_id=? ORDER BY id",
+                       (project,)):
+        next_project.record_burden(
+            store, admin, project_id=project, batch_id=row["id"],
+            organisation_id=EPC_ORG, role="contractor", active_minutes=45,
+            waiting_minutes=20, basis_ref="Time log TL-1 (fictional)")
+    return next_project.record_next_project(store, admin, project_id=project)
 
 
 def complete_shadow_observation(store: Store, project: str | None = None,

@@ -757,6 +757,7 @@ from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
 from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
+from .schema_next_project import NEXT_PROJECT_SCHEMA
 from .schema_shadow_observation import SHADOW_OBSERVATION_SCHEMA
 from .schema_signed_history import SIGNED_HISTORY_SCHEMA
 from .schema_workflow import WORKFLOW_SCHEMA
@@ -774,6 +775,7 @@ SCHEMA += DISCOVERY_SCHEMA
 SCHEMA += WORKFLOW_SCHEMA
 SCHEMA += SIGNED_HISTORY_SCHEMA
 SCHEMA += SHADOW_OBSERVATION_SCHEMA
+SCHEMA += NEXT_PROJECT_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
 SCHEMA += PR38_SCHEMA

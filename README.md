@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1463 automated tests
+python3 -m unittest discover -s tests -v          # 1514 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,38 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 46: G5 next project, what was delivered and what was earned
+
+[docs/pr-46.md](docs/pr-46.md) covers the PRD's **G5, next project** row — the
+last of the five gates. G1–G4 attested a project's work; G5 attests its **terms**,
+so its four items are observed rather than summarised. **Exact case counts by
+participation mode** are whole numbers that reconcile with the cases and sum to
+them, with an uploaded receiver letter named `counted: false` (A21). **Measured
+burden** is minutes per organisation per case, waiting recorded *beside* the effort
+and out of it, abstentions kept in the denominator, and a declared baseline that is
+missed **failing** the item with the hurdle named — a burden that was estimated is
+not a measurement. **Price realised** charges only jointly signed cases under a
+versioned term, reports `null` rather than `0.00` where nothing was counted, and
+checks that the price was agreed *before* the first counted case was sealed: a
+price negotiated against a result is not one that was realised. **The next
+project's policy approval** requires an active policy approved by somebody other
+than its author, a named receiver mode, A14–A21 carried into the next release, and
+an inheritance check that is temporal rather than empty — nothing on the next
+project predates it, nothing is shared with the one being closed, so structure and
+fixture logic travel and no prior site's discharge permission does (ADR 60).
+
+G5 follows G4's rule on `NOTHING_TO_CHECK`: a project with no case has no delivery
+to measure, and the record says so instead of printing a zero. A failing claim
+refuses the signature with `G5_EVIDENCE_INCOMPLETE` naming the items and both
+owners (`POST /v1/projects/{id}/next-project/terms`, `POST …/burden`,
+`POST …/next-project`, `GET …/next-project/g5`).
+
+```bash
+python3 -m app.next_project pr46               # observe, refuse, agree, measure, sign
+python3 -m app.next_project snapshot --project PRJ-…
+python3 -m app.next_project g5 --project PRJ-…
 ```
 
 ## Implementation — PR 45: G4 shadow observation, what the arrangements showed
