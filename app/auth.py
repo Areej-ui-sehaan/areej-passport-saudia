@@ -62,6 +62,8 @@ ROLE_ACTIONS = {
                   # PR-24..PR-28 evidence access and disclosure.
                   "export_build", "export_verify", "retention_admin",
                   "disclosure_review", "exit_deliver", "verifier_admin",
+                  # PR-38: signing keys rotate explicitly, never by re-issue.
+                  "key_rotate",
                   # PR-29 availability measurement (PRD 11).
                   "availability_admin",
                   # PR-30 recovery: receipts, reconciliation and reopening.
@@ -131,7 +133,7 @@ ROLE_ACTIONS = {
                                  "retention_admin", "disclosure_review",
                                  "exit_deliver", "verifier_admin",
                                  "availability_admin", "recovery_admin",
-                                 "operations_admin"},
+                                 "operations_admin", "key_rotate"},
     "records_officer": {"incident_manage", "data_protection_admin",
                         "finding_verify",
                         "field_admin",
@@ -146,7 +148,7 @@ ROLE_ACTIONS = {
                         "export_build", "export_verify", "retention_admin",
                         "disclosure_review", "exit_deliver", "verifier_admin",
                         "availability_admin", "recovery_admin",
-                        "operations_admin"},
+                        "operations_admin", "key_rotate"},
     "ehs_lead": {"incident_manage",
                  "party_update", "search", "batch_save", "custody_record",
                  "checks_run", "review_question", "review_resolve",
@@ -172,7 +174,7 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      # retention administration and exit delivery carry
                      # personal data and residual obligations.
                      "export_build", "retention_admin", "disclosure_review",
-                     "exit_deliver", "verifier_admin",
+                     "exit_deliver", "verifier_admin", "key_rotate",
                      # PR-29: a measurement window is an assurance claim, so
                      # opening, sampling, defects and closure all need MFA.
                      "availability_admin",
