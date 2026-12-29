@@ -109,3 +109,45 @@ def complete_workflow(store: Store, project: str | None = None,
     complete_mapping_set(store, project)
     return workflow.record_core_workflow(store, actor(store, ROHAN),
                                          project_id=project, batch_id=batch)
+
+
+def complete_signed_history(store: Store, project: str | None = None,
+                            batch: str | None = None) -> dict:
+    """A complete G3 signed-history record: the case's artefacts verified, a
+    native document added and verified, the authorisation withdrawn and the
+    withdrawal verified, then the archive examined."""
+    from app import native_evidence, signed_history, signing
+    from app.seed import ISSUER_ORG
+    project = project or project_id(store)
+    batch = batch or store.q1("SELECT id FROM batches WHERE project_id=? "
+                              "ORDER BY id LIMIT 1", (project,))["id"]
+    records = actor(store, KABIR)
+    officer = actor(store, MEERA)
+    for row in store.q("SELECT id FROM signed_artefacts WHERE batch_revision_id "
+                       "IN (SELECT id FROM batch_revisions WHERE batch_id=?) AND "
+                       "validation_status!='verified'", (batch,)):
+        native_evidence.verify_signed_artefact(store, records, row["id"])
+    revision = store.q1("SELECT id FROM batch_revisions WHERE batch_id=? "
+                        "ORDER BY revision_no DESC LIMIT 1", (batch,))["id"]
+    native = native_evidence.register_signed_artefact(
+        store, officer, artefact_kind="NATIVE_SIGNED_DOCUMENT",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Signed stop notice (fictional)",
+        raw_content=b"native container (fictional) fixture",
+        certificate_chain_digest="chain-digest-fixture",
+        media_type="application/pkcs7", batch_revision_id=revision)
+    native_evidence.verify_signed_artefact(store, records, native["id"])
+    decision = store.q1(
+        "SELECT d.* FROM decisions d JOIN batch_revisions r ON r.id=d.revision_id "
+        "WHERE r.batch_id=? AND d.is_authorisation=1 ORDER BY d.created_at LIMIT 1",
+        (batch,))
+    if decision is not None and store.q1(
+            "SELECT id FROM decision_withdrawals WHERE decision_id=?",
+            (decision["id"],)) is None:
+        withdrawal = signing.withdraw_decision(
+            store, officer, decision["id"],
+            withdrawal_ref="WD-FIXTURE (fictional)",
+            issuer_org_id=decision["issuer_org_id"],
+            reason="Scope replaced by a later order (fictional)")
+        signing.verify_withdrawal(store, records, withdrawal["id"])
+    return signed_history.record_signed_history(
+        store, records, project_id=project, batch_id=batch)

@@ -21,8 +21,8 @@ from app import cases, decision_record as dr, discovery, projects, submissions
 from app.errors import ApiError
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       ROHAN, UTIL_ORG)
-from tests.support import (actor, complete_workflow, project_id,
-                           seeded_store)
+from tests.support import (actor, complete_signed_history, complete_workflow,
+                           project_id, seeded_store)
 
 DEST = "Utility review desk (fictional)"
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
@@ -348,8 +348,20 @@ class TestGateEvidenceByOwner(RecordFixture):
             self._workflow = complete_workflow(self.store, self.pid, self.batch_id)
         return self._workflow
 
+    def signed_history_record(self):
+        """A complete G3 signed-history record to cite (PR-44)."""
+        if getattr(self, "_signed_history", None) is None:
+            self._signed_history = complete_signed_history(
+                self.store, self.pid, self.batch_id)
+        return self._signed_history
+
     def sign(self, gate, who, role=None, items=None, ref=None, release="REL-1",
              evidence_items=None):
+        if gate == "G3" and evidence_items is None:
+            record = self.signed_history_record()
+            evidence_items = [{"item": item, "ref": record["record_id"],
+                               "kind": "signed_history_record"}
+                              for item in dr.GATES["G3"]["items"]]
         if gate == "G2" and evidence_items is None:
             record = self.workflow_record()
             evidence_items = [{"item": item, "ref": record["record_id"],
@@ -479,7 +491,12 @@ class TestGateEvidenceByOwner(RecordFixture):
         with self.assertRaises(ApiError) as ctx:
             dr.record_gate_evidence(
                 self.store, sealer, release_ref="REL-1", gate="G3",
-                items=list(dr.GATES["G3"]["items"]), evidence_ref="x",
+                items=list(dr.GATES["G3"]["items"]),
+                evidence_items=[
+                    {"item": item, "ref": self.signed_history_record()["record_id"],
+                     "kind": "signed_history_record"}
+                    for item in dr.GATES["G3"]["items"]],
+                evidence_ref="x",
                 signer_role="records_officer", project_id=self.pid,
                 case_batch_id=batch["id"])
         self.assertEqual(ctx.exception.code, "GATE_SIGNER_IS_RECORDER")

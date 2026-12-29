@@ -145,6 +145,9 @@ GATES = {
         "accountable": "Independent records reviewer",
         "items": ("a19_result", "verified_native_document",
                   "deliberately_incomplete_package", "proof_history_survives_withdrawal"),
+        # G3's items are examinations of this archive (PR-44); the gate cites
+        # the record that says what they found.
+        "requires_refs": True,
         "independent_of_preparer": True,
     },
     "G4": {
@@ -848,6 +851,7 @@ def gate_definitions() -> dict:
 _REF_GATE_SOURCES = {
     "G1": {"table": "discovery_records", "module": "discovery"},
     "G2": {"table": "workflow_records", "module": "workflow"},
+    "G3": {"table": "signed_history_records", "module": "signed_history"},
 }
 
 
@@ -893,8 +897,9 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
     if spec is not None:
         # A gate whose items are facts cites records: they must exist, be the
         # project's current record, and still carry every fact the gate attests.
-        from . import discovery, workflow
-        module = discovery if spec["module"] == "discovery" else workflow
+        from . import discovery, signed_history, workflow
+        module = {"discovery": discovery, "workflow": workflow,
+                  "signed_history": signed_history}[spec["module"]]
         refs = sorted({entry["ref"] for entry in resolved})
         current_row = module._current_record_row(store, project_id)
         current = current_row["id"] if current_row is not None else None
@@ -925,13 +930,30 @@ def _resolve_evidence_items(store: Store, definition: dict, items, evidence_item
                         "The discovery record does not carry every fact G1 "
                         "requires.", code="G1_EVIDENCE_INCOMPLETE_FIELDS",
                         gate="G1", record_id=ref, missing=record["missing_items"])
-            else:
+            elif definition["gate"] == "G2":
                 failing = json.loads(row["failing_items_json"] or "[]")
                 if failing:
                     raise validation(
                         "The core workflow record has failing items; a failed "
                         "acceptance is work to do, not a result to sign.",
                         code="G2_EVIDENCE_INCOMPLETE", gate="G2",
+                        record_id=ref, failing_items=failing,
+                        owners=list(definition["signers"]))
+            else:
+                not_run = json.loads(row["not_run_json"] or "[]")
+                if not_run:
+                    raise validation(
+                        "The signed-history record has items that examined "
+                        "nothing; an archive that was not examined cannot be "
+                        "attested.", code="G3_EVIDENCE_NOT_RUN", gate="G3",
+                        record_id=ref, not_run=not_run,
+                        owners=list(definition["signers"]))
+                failing = json.loads(row["failing_items_json"] or "[]")
+                if failing:
+                    raise validation(
+                        "The signed-history record has failing items; a broken "
+                        "archive is work to do, not a result to sign.",
+                        code="G3_EVIDENCE_INCOMPLETE", gate="G3",
                         record_id=ref, failing_items=failing,
                         owners=list(definition["signers"]))
     return resolved
@@ -1357,6 +1379,44 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
     workflow_record = workflow.record_core_workflow(
         store, recorder, project_id=project_id, batch_id=batch_id)
 
+    # 4a3. G3's four items are examinations of the archive (PR-44); the gate
+    # cites the record that says what they found.
+    from . import native_evidence, signed_history, signing
+    from .seed import ISSUER_ORG
+    for artefact in store.q(
+            "SELECT id FROM signed_artefacts WHERE batch_revision_id IN "
+            "(SELECT id FROM batch_revisions WHERE batch_id=?) AND "
+            "validation_status!='verified'", (batch_id,)):
+        native_evidence.verify_signed_artefact(store, _actor_for(store, KABIR),
+                                               artefact["id"])
+    g3_native = native_evidence.register_signed_artefact(
+        store, _actor_for(store, MEERA), artefact_kind="NATIVE_SIGNED_DOCUMENT",
+        issuer_org_id=ISSUER_ORG, issuer_ref="Signed stop notice (fictional)",
+        raw_content=b"native container (fictional) PR-41 replay",
+        certificate_chain_digest="chain-digest-pr41",
+        media_type="application/pkcs7",
+        batch_revision_id=store.q1(
+            "SELECT id FROM batch_revisions WHERE batch_id=? ORDER BY revision_no "
+            "DESC LIMIT 1", (batch_id,))["id"])
+    native_evidence.verify_signed_artefact(store, _actor_for(store, KABIR),
+                                           g3_native["id"])
+    g3_decision = store.q1(
+        "SELECT d.* FROM decisions d JOIN batch_revisions r ON r.id=d.revision_id "
+        "WHERE r.batch_id=? AND d.is_authorisation=1 ORDER BY d.created_at LIMIT 1",
+        (batch_id,))
+    if g3_decision is not None and store.q1(
+            "SELECT id FROM decision_withdrawals WHERE decision_id=?",
+            (g3_decision["id"],)) is None:
+        g3_withdrawal = signing.withdraw_decision(
+            store, _actor_for(store, MEERA), g3_decision["id"],
+            withdrawal_ref="WD-REPLAY (fictional)",
+            issuer_org_id=g3_decision["issuer_org_id"],
+            reason="Scope replaced by a later order (fictional)")
+        signing.verify_withdrawal(store, _actor_for(store, KABIR),
+                                  g3_withdrawal["id"])
+    signed_history_record = signed_history.record_signed_history(
+        store, _actor_for(store, KABIR), project_id=project_id, batch_id=batch_id)
+
     # 4b. the gates, each signed by the accountable reviewer.
     projects.set_party(store, actor, project_id, "ehs_lead", {
         "organisation_id": EPC_ORG,
@@ -1387,7 +1447,12 @@ def pr41_replay(store: Store, actor: Actor, project_id=None) -> dict:  # pragma:
                                    "ref": workflow_record["record_id"],
                                    "kind": "workflow_record"}
                                   for item in GATES[gate]["items"]]
-                                 if gate == "G2" else None),
+                                 if gate == "G2" else
+                                 [{"item": item,
+                                   "ref": signed_history_record["record_id"],
+                                   "kind": "signed_history_record"}
+                                  for item in GATES[gate]["items"]]
+                                 if gate == "G3" else None),
                              evidence_ref=f"{gate}-evidence (fictional)",
                              signer_role=role, project_id=project_id)
     ready = release_state(store, actor, "REL-REPLAY")

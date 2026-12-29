@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1372 automated tests
+python3 -m unittest discover -s tests -v          # 1414 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,37 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 44: G3 signed history, what the archive showed
+
+[docs/pr-44.md](docs/pr-44.md) covers the PRD's **G3, signed history** row, built
+by *examining this case* rather than by naming four items. **A19** reads the PR-38
+section 63 inventory: every artefact as its own object, an external artefact whose
+issuer is not its recorder, verification by somebody other than the recorder, and
+an unverified artefact failing instead of passing quietly. **A verified native
+document** must be a real container — media type, certificate-chain digest,
+retained bytes — verified by an independent person (`VERIFIER_MUST_DIFFER`).
+
+The **deliberately incomplete package** is a negative control: the archive is
+built and verified (`VERIFIED_WITHIN_SCOPE`), one file is removed, and the
+verifier must come back `INCOMPLETE` naming it. The two outcomes must *differ* —
+a detector nobody has tripped is a hypothesis (ADR 58). **The proof history
+survives withdrawal** because a withdrawal is a new record, not an edit: the
+decision stays on file with `verification_status` `verified`, its reliance
+becomes `withdrawn`, the audit trail keeps both events, and an archive built
+afterwards still carries both and still verifies.
+
+An item that examined nothing **blocks** G3 (`G3_EVIDENCE_NOT_RUN`) — a records
+reviewer cannot attest an archive they never looked at, which is where G3 is
+stricter than G2. Recording is an archivist's act (the export grant), and the
+record never performs a withdrawal: withdrawing stays somebody else's choice
+(`POST /v1/projects/{id}/signed-history`, `GET …/signed-history/g3`).
+
+```bash
+python3 -m app.signed_history pr44            # examine, refuse, repair, sign
+python3 -m app.signed_history snapshot --project PRJ-…
+python3 -m app.signed_history g3 --project PRJ-…
 ```
 
 ## Implementation — PR 43: G2 core workflow, the executed result

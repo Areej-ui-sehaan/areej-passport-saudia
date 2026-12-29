@@ -35,6 +35,7 @@ from .http_pr32 import Pr32Handlers
 from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
 from .http_decision_record import DecisionRecordHandlers
+from .http_signed_history import SignedHistoryHandlers
 from .http_workflow import WorkflowHandlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
@@ -49,7 +50,8 @@ def dev_mode_enabled() -> bool:
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
-             Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers):
+             Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
+             SignedHistoryHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -450,6 +452,12 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.record_core_workflow)
         r("GET", "/v1/projects/{project_id}/workflow", self.workflow_snapshot)
         r("GET", "/v1/projects/{project_id}/workflow/g2", self.workflow_g2_evidence)
+        r("POST", "/v1/projects/{project_id}/signed-history",
+          self.record_signed_history)
+        r("GET", "/v1/projects/{project_id}/signed-history",
+          self.signed_history_snapshot)
+        r("GET", "/v1/projects/{project_id}/signed-history/g3",
+          self.signed_history_g3_evidence)
         r("GET", "/v1/projects/{project_id}/structure-template",
           self.structure_template)
         r("POST", "/v1/projects/from-template", self.create_from_template)
@@ -618,7 +626,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-43", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-44", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
