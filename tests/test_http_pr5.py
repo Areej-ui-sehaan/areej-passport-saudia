@@ -29,7 +29,7 @@ class TestPr5Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-60")
+        self.assertEqual(body["release"], "pr-61")
 
     def test_verified_context_resolution_and_ambiguity_over_http(self):
         token = self.dev_token(ASHA, EPC_ORG)
