@@ -607,6 +607,41 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 57: a change of plan as a first-class business outcome
+
+[docs/pr-57.md](docs/pr-57.md) closes the half of Delivery Plan §01 that had no record
+at all: *"record a refusal or change of plan as a valid business outcome"*. A refusal has
+been a decision intent since PR-16/17; a change of plan existed only as prose
+(`execution_reports.deviations_text`), as a revision's `change_reason` and as a
+`DOCUMENTED_CHANGE` litre bucket — none of which says what the plan was, what it became,
+who decided it, or whether the case can still be read as evidence for the plan it was
+sealed under. `app/plan_changes.py` records exactly that. **The plan is cited, not pointed
+at**: the change stores a frozen copy of the sealed packet's plan beside the digest it was
+read from and never edits the packet. **The kind decides the fields**: `DIVERTED`,
+`RESCHEDULED`, `QUANTITY_REVISED`, `ABANDONED` and `REVERTED_TO_PLAN`, each with what it
+requires and nothing else — a rate is not a volume, zero is an abandonment, an abandoned
+plan takes no new destination, and a change that changes nothing is refused. **A fact is
+recorded and what it cannot prove is named**: an unproved destination, an unresolvable
+authority reference, a date outside the authorisation window, a decision that predates the
+change and reports that do not yet show it, each with its next action. **What was known
+when is computed** from the case's own execution reports, so a late change cannot be
+declared pre-authorised. **It is not a decision**: `changes_status` is false, the core
+status is untouched, and the plan endpoint says `status_applies_to: SEALED_PLAN` — a case
+whose plan was diverted, re-quantified or abandoned is no longer evidence for the plan it
+changed from (PRD §25). §01's register listing now carries the plan actually in force and
+the count of cases that are not evidence for the one they were sealed under. 44 tests in
+`tests/test_pr57_plan_changes.py`; the design decisions are in
+[ADR 66](docs/what-and-why/66-a-changed-plan-is-still-a-plan.md), and `/health` moves to
+`pr-57`.
+
+```bash
+python3 -m app.plan_changes record --db pilot.db --batch BAT-… --kind DIVERTED \
+    --destination "Outfall B (fictional)" --reason "utility asked for a diversion" \
+    --decided-by-org ORG-UTIL-DEMO
+python3 -m app.plan_changes plan --db pilot.db --batch BAT-…
+curl -s $BASE/v1/projects/$PROJECT/cases | jq '.plan_changes, .cases[].plan'
+```
+
 ## Implementation — PR 56: the returned handover file
 
 [docs/pr-56.md](docs/pr-56.md) closes the other half of Delivery Plan §01: the first

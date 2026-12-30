@@ -41,6 +41,7 @@ from .http_planning_study import PlanningStudyHandlers
 from .http_pilot_signoff import PilotSignoffHandlers
 from .http_register import RegisterHandlers
 from .http_handover import HandoverHandlers
+from .http_plan_changes import PlanChangeHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -62,7 +63,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
-             PilotSignoffHandlers, RegisterHandlers, HandoverHandlers):
+             PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
+             PlanChangeHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -557,6 +559,14 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.list_handover_returns)
         r("GET", "/v1/returns/{return_id}", self.get_handover_return)
         r("GET", "/v1/projects/{project_id}/returns", self.list_project_returns)
+        # PR-57 (Delivery Plan §01): a change of plan as a first-class outcome — the
+        # plan cited, what it became, who decided it, and what the record cannot prove.
+        r("POST", "/v1/batches/{batch_id}/plan-changes", self.record_plan_change)
+        r("GET", "/v1/batches/{batch_id}/plan-changes", self.list_plan_changes)
+        r("GET", "/v1/plan-changes/{change_id}", self.get_plan_change)
+        r("GET", "/v1/batches/{batch_id}/plan", self.case_plan)
+        r("GET", "/v1/projects/{project_id}/plan-changes",
+          self.list_project_plan_changes)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -769,7 +779,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-56", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-57", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
