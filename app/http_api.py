@@ -44,6 +44,7 @@ from .http_handover import HandoverHandlers
 from .http_plan_changes import PlanChangeHandlers
 from .http_evidence_levels import EvidenceLevelHandlers
 from .http_leads import LeadHandlers
+from .http_probe import ProbeHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -66,7 +67,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
-             PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers):
+             PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
+             ProbeHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -587,6 +589,15 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.list_contradictions)
         r("POST", "/v1/lead-contradictions/{contradiction_id}/resolve",
           self.resolve_contradiction)
+        # PR-60 (Delivery Plan §02): the field question that can disprove the thesis —
+        # five links, the last three flush records, and the minutes it took.
+        r("POST", "/v1/projects/{project_id}/flush-probes", self.open_probe)
+        r("GET", "/v1/projects/{project_id}/flush-probes", self.list_probes)
+        r("GET", "/v1/projects/{project_id}/flush-probes/report", self.project_report)
+        r("GET", "/v1/flush-probes/{probe_id}", self.get_probe)
+        r("POST", "/v1/flush-probes/{probe_id}/records", self.record_flush)
+        r("POST", "/v1/flush-probes/{probe_id}/close", self.close_probe)
+        r("GET", "/v1/flush-probes/{probe_id}/report", self.probe_report)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -799,7 +810,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-59", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-60", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
