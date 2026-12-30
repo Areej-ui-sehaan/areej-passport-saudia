@@ -118,7 +118,8 @@ def seed_demo(store: Store) -> dict:
           "disclosure_review", "exit_deliver", "verifier_admin"]),
         (MEERA, "utility_decision_officer",
          ["search", "finding_record", "finding_verify", "assessment_run",
-          "instrument_record",
+          # PR-63 (§03): the utility side agrees which cases count.
+          "case_count", "instrument_record",
           "checks_run", "exception_record", "review_assign", "review_question",
           "decision_record", "decision_verify", "receipt_record",
           "signing_challenge", "signing_complete", "signing_refuse",
