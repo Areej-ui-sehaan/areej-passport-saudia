@@ -155,7 +155,9 @@ CREATE TABLE IF NOT EXISTS instruments (
     recorded_by TEXT NOT NULL,
     verified_at TEXT,
     created_at TEXT NOT NULL,
-    -- PR-33: the six scope dimensions.  Phase, point and stream are above;
+    -- PR-33's six scope dimensions, plus PR-62's building_ref and process_ref
+    -- (added by schema_pr62 for databases created by an earlier release).
+    -- Phase, point and stream are above;
     -- jurisdiction, holder (holder_org_id) and parcel are the rest, plus the
     -- link to the profile version that relied on the instrument.
     jurisdiction TEXT NOT NULL DEFAULT '',
@@ -763,6 +765,7 @@ from .schema_plan_change import PLAN_CHANGE_SCHEMA
 from .schema_leads import SCHEMA as LEADS_SCHEMA
 from .schema_probe import SCHEMA as PROBE_SCHEMA
 from .schema_parties import PARTIES_COLUMNS
+from .schema_pr62 import PR62_COLUMNS
 from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
 from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
@@ -857,6 +860,8 @@ class Store:
         for table, columns in PR36_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PARTIES_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PR62_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR37_COLUMNS.items():
             self._ensure_columns(table, columns)

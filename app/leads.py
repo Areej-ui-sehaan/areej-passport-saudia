@@ -32,7 +32,8 @@ So a **lead** is its own kind of record, with its own status, and four rules:
   told, in the product's own words, that a published minute is not a statutory record.
 * **Promotion needs the operative document.** A lead becomes ``OPERATIVE_SUPPLIED`` when
   the site team's copy exists *and* the instrument it cites matches the lead's own
-  subject — parcel, phase, point, stream — and was **valid on the activity date**
+  subject — parcel, phase, building, process, point, stream — and was **valid on the
+  activity date**
   (§02: "retrieve the document that was valid for the activity on the date in
   question"). Anything else is a named refusal, not a downgrade: ``OPERATIVE_ORDER_NOT_
   SUPPLIED``, ``APPLICABILITY_MISMATCH`` (with the dimensions that differ),
@@ -75,8 +76,12 @@ LEAD_STATUSES = ("LEAD", "OPERATIVE_SUPPLIED")
 VALIDITY_STATES = ("VALID_ON_DATE", "NOT_VALID_ON_DATE", "VALIDITY_UNSTATED")
 
 #: The dimensions an instrument must match before a lead can be promoted.  §02's second
-#: row: "match phase, building, process and point to the actual order".
-SUBJECT_DIMENSIONS = ("parcel_ref", "phase", "point_ref", "stream_category")
+#: row: "match phase, building, process and point to the actual order" — so the subject is
+#: the parcel, the phase, the building, the process, the point and the stream.  PR-62 added
+#: the middle two: without them a lead recorded against a campus promoted against an order
+#: for one extension, which is the match §02 says cannot be made.
+SUBJECT_DIMENSIONS = ("parcel_ref", "phase", "building_ref", "process_ref",
+                      "point_ref", "stream_category")
 
 #: Keys that would turn this register into a finding about a business.  Refused, because
 #: §02 says no named company is represented as a customer or a violator.
@@ -153,7 +158,8 @@ def _public(row: dict) -> dict:
     out = {key: row[key] for key in (
         "id", "project_id", "publisher", "title", "item_ref", "document_ref",
         "retrieved_from", "retrieved_at", "page_ref", "establishes",
-        "does_not_establish", "parcel_ref", "phase", "point_ref", "stream_category",
+        "does_not_establish", "parcel_ref", "phase", "building_ref", "process_ref",
+        "point_ref", "stream_category",
         "project_stage", "published_valid_from", "published_valid_to", "status",
         "instrument_id", "evidence_id", "promoted_by", "promoted_at", "recorded_by",
         "created_at") if key in row}
@@ -170,6 +176,7 @@ def _public(row: dict) -> dict:
 def record_lead(store: Store, actor: Actor, *, project_id, publisher, title,
                 retrieved_from, retrieved_at, establishes, does_not_establish,
                 item_ref="", document_ref="", page_ref="", parcel_ref="", phase="",
+                building_ref="", process_ref="",
                 point_ref="", stream_category="", project_stage="UNSTATED",
                 published_valid_from=None, published_valid_to=None,
                 extra=None) -> dict:
@@ -207,13 +214,15 @@ def record_lead(store: Store, actor: Actor, *, project_id, publisher, title,
         conn.execute(
             "INSERT INTO discovery_leads(id,project_id,publisher,title,item_ref,"
             "document_ref,retrieved_from,retrieved_at,page_ref,establishes,"
-            "does_not_establish,parcel_ref,phase,point_ref,stream_category,"
+            "does_not_establish,parcel_ref,phase,building_ref,process_ref,"
+            "point_ref,stream_category,"
             "project_stage,published_valid_from,published_valid_to,status,recorded_by,"
-            "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'LEAD',?,?)",
+            "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'LEAD',?,?)",
             (lead_id, project["id"], _text(publisher), _text(title),
              _text(item_ref), _text(document_ref), _text(retrieved_from),
              str(retrieved), _text(page_ref), _text(establishes),
              _text(does_not_establish), _text(parcel_ref), _text(phase),
+             _text(building_ref), _text(process_ref),
              _text(point_ref), _text(stream_category), stage,
              str(start) if start else None, str(end) if end else None,
              actor.person_id, now_iso()))
@@ -342,12 +351,13 @@ def promote_lead(store: Store, actor: Actor, lead_id, *, instrument_id,
         raise ApiError(422, "APPLICABILITY_MISMATCH",
                        "The operative document does not match the subject this lead "
                        "was recorded against. A name or campus match cannot establish "
-                       "coverage for an extension, a different point or another stream.",
+                       "coverage for an extension, another building or process, a "
+                       "different point or another stream.",
                        dimensions=differing,
                        lead_subject={d: lead.get(d) or "" for d in differing},
                        instrument_subject={d: instrument.get(d) or ""
                                            for d in differing},
-                       next_actions=["MATCH_PHASE_POINT_AND_STREAM",
+                       next_actions=["MATCH_BUILDING_PROCESS_AND_POINT",
                                      "RECORD_A_LEAD_FOR_THE_RIGHT_SUBJECT"])
     when = parse_date(activity_date, "activity_date") if activity_date else \
         parse_date(now_iso()[:10], "activity_date")
@@ -592,6 +602,8 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised through the command 
     recording.add_argument("--does-not-establish", required=True)
     recording.add_argument("--parcel", default="")
     recording.add_argument("--phase", default="")
+    recording.add_argument("--building", default="")
+    recording.add_argument("--process", dest="process_ref", default="")
     recording.add_argument("--point", default="")
     recording.add_argument("--stream", default="")
     recording.add_argument("--stage", default="UNSTATED")
@@ -646,7 +658,9 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised through the command 
                 retrieved_from=args.retrieved_from, retrieved_at=args.retrieved_at,
                 establishes=args.establishes,
                 does_not_establish=args.does_not_establish,
-                parcel_ref=args.parcel, phase=args.phase, point_ref=args.point,
+                parcel_ref=args.parcel, phase=args.phase,
+                building_ref=args.building, process_ref=args.process_ref,
+                point_ref=args.point,
                 stream_category=args.stream, project_stage=args.stage,
                 published_valid_from=args.valid_from,
                 published_valid_to=args.valid_to)

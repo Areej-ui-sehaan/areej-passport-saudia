@@ -607,6 +607,37 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 62: what an order covers is four things
+
+[docs/pr-62.md](docs/pr-62.md) closes the last dimension-shaped gap in §02's second row —
+*"match **phase, building, process and point** to the actual order. A campus name match
+cannot establish coverage for an extension."* The product matched parcel, phase, point and
+stream exactly; it had nowhere to record **which building** and **which process** a document
+was about, so an order for one cooling loop and a consent for a campus met at the parcel and
+the assessment called that coverage. `building_ref` and `process_ref` now sit on the site
+profile, on the instrument (as the order states them) and on the lead's subject, and
+`SCOPE_DIMENSIONS` is **eight** — jurisdiction, holder, parcel, phase, building, process,
+point, stream. Two refusals make them dimensions rather than decoration:
+`BUILDING_MISMATCH` / `PROCESS_MISMATCH`, and — §02 read the other way —
+`BUILDING_NOT_STATED_FOR_ACTIVITY` / `PROCESS_NOT_STATED_FOR_ACTIVITY`, because an order
+for Building B does not cover a project that never says where its flush happens either. A
+blank on the order stays a narrowing, never an inheritance (PR-33's rule, unchanged), and
+the comparison is exact: `BLD-B` is not `bld-b`, the same choice PR-56, PR-59 and PR-60
+made. A lead's subject grows to six dimensions and `APPLICABILITY_MISMATCH` names the ones
+that differ with both subjects beside them. 25 tests in `tests/test_pr62_applicability.py`;
+the design decisions are in
+[ADR 71](docs/what-and-why/71-four-things-a-consent-names.md), and `/health` moves to
+`pr-62`.
+
+```bash
+python3 -m app.leads record --db pilot.db --publisher "MPCB (fictional)" \
+    --title "CAC minutes (fictional)" --retrieved-from "https://mpcb.example/x.pdf" \
+    --retrieved-at 2026-12-20 --establishes "A development at Rabale (fictional)." \
+    --does-not-establish "That commissioning water is accepted there." \
+    --building "BLD-C (fictional)" --process "PROC-COOLING-LOOP (fictional)"
+python3 -m app.leads promote --db pilot.db --lead LEAD-… --instrument INS-… --evidence EVD-…
+```
+
 ## Implementation — PR 61: four parties, none inferred
 
 [docs/pr-61.md](docs/pr-61.md) gives Delivery Plan §02's last Cheyenne distinction a row of

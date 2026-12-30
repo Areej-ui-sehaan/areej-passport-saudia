@@ -44,6 +44,8 @@ class LeadHandlers:
             page_ref=body.get("page_ref") or "",
             parcel_ref=body.get("parcel_ref") or "",
             phase=body.get("phase") or "",
+            building_ref=body.get("building_ref") or "",
+            process_ref=body.get("process_ref") or "",
             point_ref=body.get("point_ref") or "",
             stream_category=body.get("stream_category") or "",
             project_stage=body.get("project_stage") or "UNSTATED",
