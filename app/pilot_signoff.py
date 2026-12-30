@@ -548,7 +548,9 @@ def record_decision(store: Store, actor: Actor, *, area, decision, owner_person,
     """Record one local decision, with the six fields §31 requires.
 
     The owner must be an active person — and hold `owner_role` when one is named —
-    the evidence must be a non-empty list of references, the effective date must
+    and the owner is the signer: a decision minuted for somebody else is refused,
+    because §31 makes the accountable owner the person who signs.  The evidence
+    must be a non-empty list of references, the effective date must
     not be in the future, every affected requirement must exist in the §30 matrix
     and the change test must be one this repository runs.  A decision supersedes
     the previous live decision in its area rather than editing it.
@@ -582,6 +584,12 @@ def record_decision(store: Store, actor: Actor, *, area, decision, owner_person,
         role = memberships[0]["role"]
     if not _text(effective_from):
         raise missing_basis("effective_from")
+    if owner["id"] != actor.person_id:
+        raise validation(
+            "A local decision is signed by its accountable owner; a decision "
+            "minuted on somebody else's behalf does not lift a default.",
+            code="NOT_THE_OWNER", owner_person=owner["id"],
+            actor_person=actor.person_id)
     effective = parse_instant(_text(effective_from), "effective_from")
     if effective > now_dt() + EFFECTIVE_SLACK:
         raise validation(
@@ -993,6 +1001,8 @@ def pilot_state(store: Store, actor: Actor, project_id=None, *,
         "open_areas": open_areas,
         "defaults_in_force": defaults,
         "baseline": latest,
+        "current_decision_display": _gate_of(
+            {row["area"]: row for row in areas}["EHS"]),
         "adr_log": decision_log(),
         "participation": _participation(store, project_id),
         "approval": {
@@ -1032,6 +1042,36 @@ def capability(store: Store, actor: Actor, project_id, key) -> dict:
 def capabilities(store: Store, actor: Actor, project_id) -> list:
     return [capability(store, actor, project_id, key)
             for key in sorted(CAPABILITY_AREA)]
+
+
+# -------------------------------------------------------------- display gate --
+def _gate_of(row: dict) -> dict:
+    """The display gate for one area row, without reading the evidence again."""
+    authorised = row["state"] == "AUTHORISED"
+    return {
+        "capability": "current_decision_display",
+        "area": row["area"],
+        "owner": row["owner"],
+        "authorised": authorised,
+        "mode": "CURRENT_DECISION" if authorised else "HISTORICAL_REPLAY_ONLY",
+        "present_as": "CURRENT" if authorised else "HISTORICAL_REPLAY",
+        "default": None if authorised else row["default"],
+        "area_state": row["state"],
+        "missing_evidence": [] if authorised else row["missing_evidence"],
+        "decision_id": (row["decision"] or {}).get("decision_id"),
+    }
+
+
+def display_gate(store: Store, actor: Actor, project_id) -> dict:
+    """Whether a *current* decision may be displayed, or only a historical replay.
+
+    §31 gives the site EHS owner one capability of their own: until they sign over
+    present evidence, "historical replay only, no current decision display" is the
+    default.  This is the function the status surface reads, so the default is one
+    lookup rather than a paragraph in a policy: it returns the area's state, the
+    sentence that holds, and which of the two presentations is allowed.
+    """
+    return _gate_of(area_state(store, actor, project_id, "EHS"))
 
 
 # -------------------------------------------------------------------- approval --
@@ -1253,6 +1293,9 @@ def _cli(argv=None) -> int:  # pragma: no cover
     common.add_argument("--db", default=None)
     common.add_argument("--project", default=None)
     common.add_argument("--json", action="store_true")
+    common.add_argument("--person", default="PER-FARAH-DEMO",
+                        help="whose session records the row; a decision must be "
+                             "signed by its accountable owner")
     sub = parser.add_subparsers(dest="command")
     report = sub.add_parser("report", parents=[common])
     report.add_argument("--release", default="REL-PR52-REPORT")
@@ -1283,8 +1326,15 @@ def _cli(argv=None) -> int:  # pragma: no cover
     from .seed import seed_demo
     store = Store(args.db or ":memory:")
     seed_demo(store)
-    session = authsvc.create_session(store, person_id="PER-FARAH-DEMO",
-                                     acting_org_id="ORG-EPC-DEMO",
+    membership = store.q1(
+        "SELECT organisation_id FROM memberships WHERE person_id=? AND "
+        "status='active' ORDER BY role LIMIT 1", (args.person,))
+    if not membership:
+        print(f"REFUSED PERSON_UNRESOLVED: {args.person} holds no active "
+              f"membership.")
+        return 2
+    session = authsvc.create_session(store, person_id=args.person,
+                                     acting_org_id=membership["organisation_id"],
                                      mfa_verified=True)
     actor = authsvc.actor_from_token(store, session["token"])
     project_id = args.project or _default_project(store)

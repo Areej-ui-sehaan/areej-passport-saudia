@@ -44,9 +44,11 @@ class SignoffCase(unittest.TestCase):
 
     # -- helpers ---------------------------------------------------------
     def sign(self, **overrides):
+        """Sign as the named owner: §31 makes the accountable owner the signer."""
         payload = dict(OPERATIONS_DECISION)
         payload.update(overrides)
-        return signoff.record_decision(self.store, self.operator, **payload)
+        signer = actor(self.store, payload["owner_person"])
+        return signoff.record_decision(self.store, signer, **payload)
 
     def sign_operations(self):
         return self.sign()
@@ -283,18 +285,16 @@ class Decision(SignoffCase):
         self.assertEqual(row["effective_from"], "2026-12-01T00:00:00Z")
         self.assertEqual(row["evidence"],
                          ["ROSTER-2027", "A11-DRILL", "FALLBACK-REGISTER"])
-        self.assertEqual(row["recorded_by"], FARAH)
+        self.assertEqual(row["recorded_by"], MEERA)
 
     def test_the_six_fields_are_required(self):
-        payload = dict(OPERATIONS_DECISION)
         for field in ("decision", "evidence", "effective_from",
                       "requirement_ids", "changes_when"):
             with self.subTest(field=field):
-                broken = dict(payload)
-                broken[field] = [] if field in ("evidence",
-                                                "requirement_ids") else ""
-                self.refusal(lambda: signoff.record_decision(
-                    self.store, self.operator, **broken), "MISSING_BASIS")
+                broken = {field: ([] if field in ("evidence",
+                                                  "requirement_ids")
+                                  else "")}
+                self.refusal(lambda: self.sign(**broken), "MISSING_BASIS")
 
     def test_a_decision_cannot_affect_a_requirement_the_release_lacks(self):
         error = self.refusal(
@@ -320,7 +320,9 @@ class Decision(SignoffCase):
         self.store.conn.execute("UPDATE memberships SET status='suspended' "
                                 "WHERE person_id=?", (MEERA,))
         self.store.conn.commit()
-        self.refusal(lambda: self.sign(owner_role=""), "OWNER_UNATTACHED")
+        payload = dict(OPERATIONS_DECISION, owner_role="")
+        self.refusal(lambda: signoff.record_decision(
+            self.store, self.operator, **payload), "OWNER_UNATTACHED")
 
     def test_signing_needs_the_pilot_signoff_action(self):
         """A preparer may read the register; signing is the owners' action."""
@@ -346,8 +348,17 @@ class Decision(SignoffCase):
 
     def test_a_signature_without_mfa_is_refused(self):
         self.refusal(lambda: signoff.record_decision(
-            self.store, actor(self.store, FARAH, mfa=False),
+            self.store, actor(self.store, MEERA, mfa=False),
             **OPERATIONS_DECISION), "MFA_REQUIRED")
+
+    def test_a_decision_is_signed_by_its_owner(self):
+        error = self.refusal(
+            lambda: signoff.record_decision(self.store, self.operator,
+                                            **OPERATIONS_DECISION),
+            "NOT_THE_OWNER")
+        self.assertEqual(error.extra["owner_person"], MEERA)
+        self.assertEqual(error.extra["actor_person"], FARAH)
+        self.assertEqual(signoff.decisions(self.store), [])
 
     def test_a_signed_area_lifts_only_its_own_default(self):
         self.sign_operations()
@@ -684,6 +695,7 @@ class Reporting(SignoffCase):
         args = ["decision", "--area", "OPERATIONS",
                 "--decision", "Live dependence for the 2027 window.",
                 "--owner", MEERA, "--owner-role", "utility_decision_officer",
+                "--person", MEERA,
                 "--evidence", "ROSTER-2027", "--effective-from",
                 "2026-12-01T00:00:00+00:00", "--requirement", "PR-17",
                 "--changes-when", "A11", "--json"]

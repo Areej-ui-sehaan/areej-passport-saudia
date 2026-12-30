@@ -41,6 +41,7 @@ CORE_PATHS = [
     ("/app/signing-review", "Review before signing"),
     ("/app/operations", "Operations"),
     ("/app/field", "Field receipt"),
+    ("/app/pilot", "Pilot register"),
     ("/app/audit", "Conformance report"),
 ]
 
@@ -207,6 +208,37 @@ with a session token.</p></noscript>
 </html>
 """
 
+
+_PILOT_SCRIPT = """
+const lookupForm = $("#lookup-form");
+if (lookupForm) {
+  lookupForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    clearErrors();
+    const project = $("#project-id").value.trim();
+    const target = $("#pilot-summary");
+    if (!project) {
+      target.textContent = "Name the project whose register you want to read.";
+      return;
+    }
+    if (!token) {
+      target.textContent = "Start a demo session first; the register needs one.";
+      return;
+    }
+    try {
+      const state = await api("/v1/projects/" + encodeURIComponent(project) + "/pilot");
+      const open = state.open_areas.length
+        ? state.open_areas.join(", ") + " are still under their §31 default."
+        : "Every blocking owner has signed.";
+      target.textContent = state.state.replace(/_/g, " ") + ". " + open +
+        " Approved: " + (state.approved ? "yes" : "no") + ".";
+      announce(target.textContent,
+               {word: state.state.replace(/_/g, " "),
+                kind: state.approved ? "ok" : "review"});
+    } catch (error) { fail(error); }
+  });
+}
+"""
 
 _COMMON_SCRIPT = """
 const $ = (selector) => document.querySelector(selector);
@@ -1439,6 +1471,142 @@ if (form) { form.addEventListener("submit", loadReceipt); }
         current="/app/field", body=body, script=script)
 
 
+def render_pilot_page(state: dict | None = None) -> str:
+    """§31's register as a page: who signs off, and what remains open.
+
+    The page renders the baseline itself — the six owners, the artefacts each needs,
+    the default that holds until they sign, and the ADR log with its reopen
+    triggers — from `pilot_signoff`'s own data, so the page cannot drift from the
+    register the API serves.  The *live* state (evidence, decisions, approvals) is
+    deliberately not read here: the UI exposes no data of its own, and the page is
+    served without a session.  Pass a `pilot_state(...)` result to render the live
+    register, which is what the tests audit alongside the baseline render.
+    """
+    from . import pilot_signoff as signoff
+
+    rows = []
+    for area in signoff.AREAS:
+        state_word = ""
+        if state:
+            live = {row["area"]: row for row in state["areas"]}[area["key"]]
+            state_word = (f'<br><span class="status status--{esc(_pilot_tone(live))}">'
+                          f"<span aria-hidden=\"true\">■</span> "
+                          f"{esc(live['state'].replace('_', ' '))}</span>")
+        rows.append(
+            "<tr>"
+            f'<th scope="row">{esc(area["owner"])}{state_word}</th>'
+            f"<td>{esc(', '.join(area['artefacts']))}</td>"
+            f"<td>{esc(area['default'])}</td>"
+            f"<td>{esc(', '.join(area['capabilities']))}</td>"
+            "</tr>")
+    baseline = state["baseline"] if state else None
+    version = (f'version {baseline["version_no"]}: {baseline["reason"]}'
+               if baseline else "version 0: the PRD as issued")
+    gate = state["current_decision_display"] if state else None
+    gate_note = ""
+    if gate and not gate["authorised"]:
+        gate_note = (
+            f'<p>{esc(gate["default"])} The live state below is a historical '
+            f'replay until the owner signs over present evidence.</p>')
+    adr_rows = "".join(
+        "<tr>"
+        f'<th scope="row">{esc(row["adr"])}</th>'
+        f"<td>{esc(row['title'])}</td>"
+        f"<td>{esc(row['default'])}</td>"
+        f"<td>{esc(row['reopen_when'])}</td>"
+        "</tr>" for row in signoff.decision_log())
+    live_section = ""
+    if state:
+        live_section = (
+            '<section aria-labelledby="live-h">'
+            '<h2 id="live-h">This baseline as it stands</h2>'
+            f'<p>State: <strong>{esc(state["state"].replace("_", " "))}</strong>. '
+            f'Approved: <strong>{"yes" if state["approved"] else "no"}</strong>. '
+            f'Participation: <strong>{esc(state["participation"]["mode"])}</strong>. '
+            f'Open blocking areas: {esc(", ".join(state["open_areas"]) or "none")}.</p>'
+            + gate_note +
+            "</section>")
+    body = f"""
+<section aria-labelledby="owners-h">
+  <h2 id="owners-h">Who signs off</h2>
+  <p class="muted" id="owners-help">Each owner signs their own row over evidence
+  that is present. Until they do, the default beside their name is the answer,
+  not a promise about what the product will do next.</p>
+  <table aria-describedby="owners-help">
+    <caption>The six decision owners, the artefacts they need and the default
+    that holds while they are unsigned</caption>
+    <thead><tr><th scope="col">Owner</th>
+      <th scope="col">Artefacts required before use</th>
+      <th scope="col">Default while unsigned</th>
+      <th scope="col">Withholds</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody>
+  </table>
+</section>
+
+<section aria-labelledby="baseline-h">
+  <h2 id="baseline-h">The baseline</h2>
+  <p>{esc(version)}. A baseline update — a role, reporting route, policy, retention
+  obligation or external dependency that changed — puts the affected owners back
+  to sign-off and the affected acceptance tests back on the run list.</p>
+</section>
+{live_section}
+<section aria-labelledby="adr-h">
+  <h2 id="adr-h">The initial decision log</h2>
+  <p class="muted">Every decision the baseline is built on is provisional; the
+  sentence beside it is what reopens it.</p>
+  <table>
+    <caption>ADR-01 to ADR-06, with the default and what reopens each</caption>
+    <thead><tr><th scope="col">Decision</th><th scope="col">Subject</th>
+      <th scope="col">Default</th><th scope="col">Reopens when</th></tr></thead>
+    <tbody>{adr_rows}</tbody>
+  </table>
+</section>
+
+<section aria-labelledby="where-h">
+  <h2 id="where-h">Where the live register lives</h2>
+  <p>This page renders the baseline. The evidence, the decisions, the approvals
+  and the participation mode are served by the API at
+  <code>GET /v1/projects/{{project_id}}/pilot</code>, which needs a session, and
+  by <code>python3 -m app.pilot_signoff report</code>. Nothing on this page
+  approves a pilot: an approval is a recorded decision, taken after every owner
+  has signed over evidence that is present. {esc(signoff.RULE)}</p>
+</section>
+
+<section aria-labelledby="lookup-h">
+  <h2 id="lookup-h">Open a project's live register</h2>
+  <p class="muted" id="lookup-help">This page renders the baseline. With a demo
+  session and a project identifier, the same register is read from the API —
+  the six rows as they stand, with any defaults still in force.</p>
+  <form id="lookup-form" aria-describedby="lookup-help">
+    <label for="project-id">Project identifier</label>
+    <input id="project-id" name="project_id" type="text" autocomplete="off"
+           spellcheck="false" placeholder="PRJ-…">
+    <div class="row">
+      <button id="lookup" type="submit">Read the live register</button>
+    </div>
+  </form>
+  <div id="pilot-summary" class="status-region" role="status" aria-live="polite">
+    Not read yet. Sign in above, then name a project.
+  </div>
+</section>
+"""
+    initial = ("The register is read-only on this page; nothing is approved by "
+               "opening it.")
+    return page(title="Pilot register",
+                description=("PRD §31: the six decision owners, their defaults, "
+                             "and what remains open."),
+                current="/app/pilot", body=body + _session_panel()
+                + _status_region(initial), script=_PILOT_SCRIPT)
+
+
+def _pilot_tone(row: dict) -> str:
+    if row["state"] == "AUTHORISED":
+        return "ok"
+    if row["state"] in ("RE_SIGNATURE_REQUIRED", "DECISION_LIVE_EVIDENCE_MISSING"):
+        return "review"
+    return "held"
+
+
 PAGES = {
     "/app": render_index,
     "/app/return": render_return_page,
@@ -1447,4 +1615,5 @@ PAGES = {
     "/app/signing-review": render_signing_review_page,
     "/app/operations": render_operations_page,
     "/app/field": render_field_page,
+    "/app/pilot": render_pilot_page,
 }
