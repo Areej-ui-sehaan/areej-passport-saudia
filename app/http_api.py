@@ -43,6 +43,7 @@ from .http_register import RegisterHandlers
 from .http_handover import HandoverHandlers
 from .http_plan_changes import PlanChangeHandlers
 from .http_evidence_levels import EvidenceLevelHandlers
+from .http_leads import LeadHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -65,7 +66,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
-             PlanChangeHandlers, EvidenceLevelHandlers):
+             PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -573,6 +574,19 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/evidence-levels/scale", self.evidence_level_scale)
         r("GET", "/v1/evidence-files/{evidence_id}/level", self.evidence_level)
         r("GET", "/v1/batches/{batch_id}/evidence-levels", self.evidence_ladder)
+        # PR-59 (Delivery Plan §02): the published record is a lead, not proof.
+        r("POST", "/v1/projects/{project_id}/leads", self.record_lead)
+        r("GET", "/v1/projects/{project_id}/leads", self.list_leads)
+        r("GET", "/v1/projects/{project_id}/leads/summary", self.lead_summary)
+        r("GET", "/v1/leads/{lead_id}", self.get_lead)
+        r("POST", "/v1/leads/{lead_id}/promote", self.promote_lead)
+        r("GET", "/v1/leads/{lead_id}/valid-on", self.lead_valid_on)
+        r("POST", "/v1/projects/{project_id}/lead-contradictions",
+          self.record_contradiction)
+        r("GET", "/v1/projects/{project_id}/lead-contradictions",
+          self.list_contradictions)
+        r("POST", "/v1/lead-contradictions/{contradiction_id}/resolve",
+          self.resolve_contradiction)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -785,7 +799,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-58", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-59", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

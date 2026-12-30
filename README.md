@@ -607,6 +607,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 59: the public record is a lead, not proof
+
+[docs/pr-59.md](docs/pr-59.md) takes Delivery Plan §02 at its word: the MPCB committee
+minutes are **discovery leads**, and *"the site team must supply operative orders,
+schedules, amendments and correspondence"*. Before this, a published minute and a consent
+order were both "external documents" and nothing answered the reviewer's only question —
+*is this proof?* — whose honest answer for a minute is *no, and it never can be*.
+`app/leads.py` makes a lead its own record: **a citation with a bounded claim** (publisher,
+title, item, document reference, retrieval, page — plus what it establishes **and what it
+does not**, the second required, because §02's table *is* that column). **A lead satisfies
+nothing, ever**: `satisfies` is `false` on every response and in every state, `cite_for`
+refuses `LEAD_CANNOT_SATISFY`, and `record_official_reference(lead_id=…)` accepts the
+parameter *in order to refuse it* — the minutes as "statutory basis" is the mistake the
+product now names. **Promotion needs the document, the match and the date**: the supplied
+copy, an instrument matching parcel, phase, point and stream (a campus name match is not
+coverage), and in force on the activity date. **Validity has three answers** —
+`VALID_ON_DATE`, `NOT_VALID_ON_DATE`, `VALIDITY_UNSTATED` — because "the document states no
+validity" is an absence, not an expiry. **Contradictions are flagged, never resolved**:
+both documents kept, the disagreement named, closure only by a later document. And **no
+named company is a customer or a violator** — no column for it, and a body carrying one is
+refused. 52 tests in `tests/test_pr59_leads.py`; the design decisions are in
+[ADR 68](docs/what-and-why/68-a-lead-is-a-citation-not-a-conclusion.md) — *a lead is a
+citation, not a conclusion* — and `/health` moves to `pr-59`.
+
+```bash
+python3 -m app.leads record --db pilot.db --publisher MPCB --title "6th CAC minutes" \
+    --document-ref MPCB-CONSENT-0000215272 --retrieved-from "…" --retrieved-at 2026-12-20 \
+    --establishes "…" --does-not-establish "…"
+python3 -m app.leads valid-on --db pilot.db --lead LEAD-… --on 2026-06-01
+python3 -m app.leads summary  --db pilot.db
+```
+
 ## Implementation — PR 58: evidence levels as a machine-readable scale
 
 [docs/pr-58.md](docs/pr-58.md) closes the last item the §01 review left open: *"evidence
