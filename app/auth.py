@@ -41,7 +41,10 @@ ROLE_ACTIONS = {
                   "instrument_record", "finding_record", "assessment_run",
                   # PR-53 (§31): the register's signatures are the owners' own
                   # acts, so the pilot's sign-off action is a membership action.
-                  "pilot_signoff", "search", "export_metadata",
+                  "pilot_signoff",
+                  # PR-63 (§03): counting a case as the agreed unit is a
+                  # commercial act of the owning organisation, not a preparation.
+                  "case_count", "search", "export_metadata",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",
@@ -78,6 +81,7 @@ ROLE_ACTIONS = {
                   "incident_manage", "data_protection_admin", "field_admin"},
     "project_admin": {"incident_manage", "field_admin",
                       "project_create", "party_update", "profile_create",
+                      "case_count",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
                       "revision_seal", "declaration_record", "lineage_split",
@@ -113,7 +117,8 @@ ROLE_ACTIONS = {
                          "followup_assign", "followup_report", "dispute_open",
                          "dispute_review"},
     "utility_decision_officer": {"finding_record", "finding_verify",
-                                 "assessment_run", "pilot_signoff", "search",
+                                 "assessment_run", "pilot_signoff", "case_count",
+                                 "search",
                                  "custody_accept", "evidence_verify",
                                  "transport_receipt",
                                  "checks_run", "exception_record",
@@ -172,6 +177,9 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      "signing_complete", "signing_refuse", "decision_verify",
                      "native_evidence_verify",
                      "hold_release", "hold_confirm", "closeout_exception",
+                     # PR-63 (§03): the count is what a client is charged for, so
+                     # naming the unit needs a verified session.
+                     "case_count",
                      # PR-24..PR-28: exports, disclosure decisions,
                      # retention administration and exit delivery carry
                      # personal data and residual obligations.

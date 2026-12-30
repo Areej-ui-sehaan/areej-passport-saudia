@@ -607,6 +607,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 63: the case is the unit, and it is counted once
+
+[docs/pr-63.md](docs/pr-63.md) takes §03's counting paragraph — *"use a **case** for one
+physically defined batch and its linked reviews through accountable closeout … charge once
+for the agreed unit, regardless of outcome. Keep a different ID for each route decision"* —
+and makes the unit a record with refusals instead of a convention. `app/counting.py`: a count
+stores the unit (§03's own sentence), the agreed `basis_ref`, the `package_ref` and the
+outcome the case was at when it was counted. **A package is never a unit** —
+`PACKAGE_IS_NOT_A_UNIT`, because one package may generate several cases; `by_package` groups
+them. **Lineage decides sameness:** split, merge, continuation (another tanker trip) and
+replacement stay inside the case (`LINEAGE_IS_NOT_A_NEW_CASE`, both directions), and only a
+`material_change` link begins a genuinely new batch, with `separate_physical_batch: true`
+recorded. **The count does not follow the outcome** — a `BLOCKED` closeout does not earn a
+second charge, and the refusal names both outcomes (`OPEN → BLOCKED`); the report lists
+`outcome_changed_since_count`. **"Once" is structural:** a partial unique index on active
+counts makes a second active count unwritable, and withdrawal is an act with its own basis
+that keeps the row visible while freeing the case to be counted again. **Route decisions keep
+their ids** — two decisions on one case are two ids and still one count. Counting needs
+`case_count`, an MFA-verified action held by `org_admin`, `project_admin` and
+`utility_decision_officer`. 44 tests in `tests/test_pr63_counting.py`; the design decisions
+are in
+[ADR 72](docs/what-and-why/72-a-count-that-does-not-follow-the-outcome.md), and `/health`
+moves to `pr-63`.
+
+```bash
+python3 -m app.counting cases    --db pilot.db --project PRJ-…   # every case, counted or not
+python3 -m app.counting count    --db pilot.db --project PRJ-… --case BAT-… \
+    --basis "Trial fee per case (fictional)" --package "PKG-PHASE-1 (fictional)"
+python3 -m app.counting report   --db pilot.db --project PRJ-…
+python3 -m app.counting withdraw --db pilot.db --count CNT-… --basis "counted in error (fictional)"
+```
+
 ## Implementation — PR 62: what an order covers is four things
 
 [docs/pr-62.md](docs/pr-62.md) closes the last dimension-shaped gap in §02's second row —

@@ -46,6 +46,7 @@ from .http_evidence_levels import EvidenceLevelHandlers
 from .http_leads import LeadHandlers
 from .http_probe import ProbeHandlers
 from .http_parties import PartyHandlers
+from .http_counting import CountingHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -69,7 +70,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -607,6 +608,12 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.designate_notice_recipient)
         r("GET", "/v1/projects/{project_id}/notice-recipient/service-check",
           self.notice_service_check)
+        # PR-63 (Delivery Plan §03): the case is the unit, counted once, whatever its
+        # outcome — a package may hold several cases and is never the unit itself.
+        r("GET", "/v1/projects/{project_id}/case-counts", self.case_count_report)
+        r("POST", "/v1/projects/{project_id}/case-counts", self.count_case)
+        r("GET", "/v1/case-counts/{count_id}", self.get_count)
+        r("POST", "/v1/case-counts/{count_id}/withdraw", self.withdraw_count)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -819,7 +826,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-62", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-63", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
