@@ -39,7 +39,9 @@ ROLE_ACTIONS = {
     "org_admin": {"invite", "grant_issue", "grant_revoke", "project_create",
                   "party_update", "profile_create", "profile_supersede",
                   "instrument_record", "finding_record", "assessment_run",
-                  "search", "export_metadata",
+                  # PR-53 (§31): the register's signatures are the owners' own
+                  # acts, so the pilot's sign-off action is a membership action.
+                  "pilot_signoff", "search", "export_metadata",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",
@@ -96,7 +98,7 @@ ROLE_ACTIONS = {
                             "followup_report", "dispute_open"},
     "contractor_signatory": {"search", "batch_save", "signing_challenge",
                              "signing_complete", "signing_refuse",
-                             "submission_seal", "decision_record",
+                             "pilot_signoff", "submission_seal", "decision_record",
                              "hold_report", "execution_report", "dispute_open",
                              "export_build", "export_verify"},
     "utility_reviewer": {"search", "assessment_run", "custody_accept",
@@ -111,7 +113,7 @@ ROLE_ACTIONS = {
                          "followup_assign", "followup_report", "dispute_open",
                          "dispute_review"},
     "utility_decision_officer": {"finding_record", "finding_verify",
-                                 "assessment_run", "search",
+                                 "assessment_run", "pilot_signoff", "search",
                                  "custody_accept", "evidence_verify",
                                  "transport_receipt",
                                  "checks_run", "exception_record",
@@ -135,7 +137,7 @@ ROLE_ACTIONS = {
                                  "availability_admin", "recovery_admin",
                                  "operations_admin", "key_rotate"},
     "records_officer": {"incident_manage", "data_protection_admin",
-                        "finding_verify",
+                        "finding_verify", "pilot_signoff",
                         "field_admin",
                         "export_metadata", "search", "evidence_record",
                         "evidence_verify", "checks_run", "decision_verify", "policy_approve",
@@ -182,7 +184,10 @@ SENSITIVE_ACTIONS = {"invite", "grant_issue", "grant_revoke", "finding_record",
                      "recovery_admin",
                      # PR-32: interrupting a dependency and reopening reliance
                      # are assurance acts, so they always need MFA.
-                     "operations_admin"}
+                     "operations_admin",
+                     # PR-53 (§31): a local decision lifts a default, so the
+                     # signature behind it is an assurance act of its own.
+                     "pilot_signoff"}
 
 # PR-30: while a restored copy has not been reconciled (or reopened), nothing
 # that would create, decide, transfer, disclose or dispose may proceed.  Reads

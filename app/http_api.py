@@ -38,6 +38,7 @@ from .http_decision_record import DecisionRecordHandlers
 from .http_next_project import NextProjectHandlers
 from .http_advisory_inbox import AdvisoryInboxHandlers
 from .http_planning_study import PlanningStudyHandlers
+from .http_pilot_signoff import PilotSignoffHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -58,7 +59,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
-             PlanningStudyHandlers, AdvisoryInboxHandlers):
+             PlanningStudyHandlers, AdvisoryInboxHandlers,
+             PilotSignoffHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -514,6 +516,27 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.list_acceptance_waivers)
         r("POST", "/v1/releases/{release_ref}/waivers/{waiver_id}/withdraw",
           self.withdraw_acceptance_waiver)
+        # PR-53 (§31): the pilot register — the six owners and their defaults,
+        # the local decisions, the baseline versions that put an area back to
+        # sign-off, and the approvals that name only what an owner has signed.
+        r("GET", "/v1/projects/{project_id}/pilot", self.pilot_state)
+        r("GET", "/v1/projects/{project_id}/pilot/areas/{area}",
+          self.pilot_area)
+        r("GET", "/v1/projects/{project_id}/pilot/capabilities",
+          self.pilot_capabilities)
+        r("GET", "/v1/projects/{project_id}/pilot/capabilities/{capability}",
+          self.pilot_capability)
+        r("GET", "/v1/projects/{project_id}/pilot/approvals",
+          self.list_pilot_approvals)
+        r("POST", "/v1/projects/{project_id}/pilot/approvals",
+          self.record_pilot_approval)
+        r("GET", "/v1/pilot/decisions", self.list_pilot_decisions)
+        r("POST", "/v1/pilot/decisions", self.record_pilot_decision)
+        r("POST", "/v1/pilot/decisions/{decision_id}/withdrawal",
+          self.withdraw_pilot_decision)
+        r("GET", "/v1/pilot/baselines", self.pilot_baselines)
+        r("POST", "/v1/pilot/baselines", self.record_pilot_baseline)
+        r("GET", "/v1/pilot/decision-log", self.pilot_decision_log)
         r("POST", "/v1/projects/{project_id}/discovery", self.record_discovery)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
@@ -727,7 +750,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-49", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-53", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

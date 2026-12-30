@@ -43,6 +43,12 @@ an affected area, is `RE_SIGNATURE_REQUIRED` and its area is back to the default
 until somebody signs again — which is what "update the baseline when ..." means
 when it is executed rather than remembered.
 
+**A signature needs the sign-off action, and MFA.**  The four write paths require
+`pilot_signoff` — held by the six owner roles, not by every reader — and an
+MFA-verified session, because a local decision lifts a default.  The owner named
+in the record and the person who minuted it are separate fields: the records
+officer may minute the EHS row, and the row still says whose decision it is.
+
 **An approval cannot be manufactured.**  `record_approval` refuses while any
 blocking area is unresolved, naming the areas and their defaults, and it records
 the participation mode it was given under: a unilateral record is stored with
@@ -547,7 +553,7 @@ def record_decision(store: Store, actor: Actor, *, area, decision, owner_person,
     and the change test must be one this repository runs.  A decision supersedes
     the previous live decision in its area rather than editing it.
     """
-    auth.check_action(store, actor, "assessment_run")
+    auth.check_action(store, actor, "pilot_signoff")
     area = _area(area)
     decision = _text(decision)
     if not decision:
@@ -636,7 +642,7 @@ def record_decision(store: Store, actor: Actor, *, area, decision, owner_person,
 
 def withdraw_decision(store: Store, actor: Actor, decision_id, *, reason) -> dict:
     """Take a decision back.  The area returns to its default immediately."""
-    auth.check_action(store, actor, "assessment_run")
+    auth.check_action(store, actor, "pilot_signoff")
     row = store.q1("SELECT * FROM pilot_decisions WHERE id=?",
                    (_text(decision_id),))
     if not row:
@@ -770,7 +776,7 @@ def record_baseline_update(store: Store, actor: Actor, *, reason, triggers,
     areas that must re-sign and the tests that will be re-run are computed from
     the requirements rather than supplied, so they cannot be understated.
     """
-    auth.check_action(store, actor, "assessment_run")
+    auth.check_action(store, actor, "pilot_signoff")
     reason = _text(reason)
     if not reason:
         raise missing_basis("reason")
@@ -1079,7 +1085,7 @@ def record_approval(store: Store, actor: Actor, project_id, *, release_ref,
     was given under — a unilateral project is stored with `independent_adoption`
     false and a summary that may report only the reconstruction result.
     """
-    auth.check_action(store, actor, "assessment_run")
+    auth.check_action(store, actor, "pilot_signoff")
     release_ref = _text(release_ref)
     if not release_ref:
         raise missing_basis("release_ref")

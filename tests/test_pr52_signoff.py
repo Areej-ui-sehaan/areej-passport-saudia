@@ -322,12 +322,32 @@ class Decision(SignoffCase):
         self.store.conn.commit()
         self.refusal(lambda: self.sign(owner_role=""), "OWNER_UNATTACHED")
 
-    def test_recording_a_decision_needs_the_assessment_grant(self):
-        for person in (ASHA, KABIR):
-            with self.subTest(person=person):
-                self.refusal(lambda: signoff.record_decision(
-                    self.store, actor(self.store, person),
-                    **OPERATIONS_DECISION), "OUT_OF_SCOPE")
+    def test_signing_needs_the_pilot_signoff_action(self):
+        """A preparer may read the register; signing is the owners' action."""
+        self.refusal(lambda: signoff.record_decision(
+            self.store, actor(self.store, ASHA), **OPERATIONS_DECISION),
+            "OUT_OF_SCOPE")
+        self.refusal(lambda: signoff.record_baseline_update(
+            self.store, actor(self.store, ASHA), reason="Roster change.",
+            triggers=["role"], affected_requirements=["PR-17"]),
+            "OUT_OF_SCOPE")
+
+    def test_a_records_officer_signs_their_own_row(self):
+        row = signoff.record_decision(
+            self.store, actor(self.store, KABIR), area="RECORDS_COUNSEL",
+            decision="No required filing through the product in this window.",
+            owner_person=KABIR, owner_role="records_officer",
+            evidence=["FILING-ROUTE-2027"],
+            effective_from="2026-12-01T00:00:00+00:00",
+            requirement_ids=["PR-24"], changes_when="A09")
+        self.assertEqual(row["owner_person"], KABIR)
+        self.assertEqual(row["recorded_by"], KABIR)
+        self.assertEqual(row["state"], "ACCEPTED")
+
+    def test_a_signature_without_mfa_is_refused(self):
+        self.refusal(lambda: signoff.record_decision(
+            self.store, actor(self.store, FARAH, mfa=False),
+            **OPERATIONS_DECISION), "MFA_REQUIRED")
 
     def test_a_signed_area_lifts_only_its_own_default(self):
         self.sign_operations()
