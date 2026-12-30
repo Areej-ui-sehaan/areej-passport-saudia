@@ -607,6 +607,42 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 58: evidence levels as a machine-readable scale
+
+[docs/pr-58.md](docs/pr-58.md) closes the last item the §01 review left open: *"evidence
+levels as a machine-readable scale instead of prose"*. Every fact a level needs was
+already recorded — scan cleared, fields accepted by a named person, an in-scope
+attestation, a verified external signature, open deficiencies — but no scale existed:
+the words "evidence level" appeared nowhere in the PRD, the delivery plan or the code,
+so a report had to re-implement the mandatory-evidence test and read its blocker codes,
+and a human wrote prose. `app/evidence_levels.py` is the scale: **`E0_HELD`** (bytes and
+digest held), **`E1_CLEARED`** (import scan cleared), **`E2_FIELDS_VERIFIED`** (a named
+person accepted the fields against the original), **`E3_ISSUER_SCOPE_VERIFIED`** (an
+independent verifier established the issuer's claim at report level) and
+**`E4_EXTERNALLY_SIGNED`** (an independently verified external signature). **Each rung
+says what it asserts and what it does not**, and no rung claims accuracy, admissibility
+or weight — the forum decides those. **A level is derived, never declared**: no table of
+grades, no field to set, and the person and moment come from the audit journal. **The
+rungs are a set, not a score**: the projection reports the top rung *and the holes
+beneath it*, and `meets` is cumulative, so a signature cannot buy past an unreviewed
+file; there is no percentage, because a confidence number would be invented.
+**Currency sits beside the level**: supersession, rejection and an open deficiency change
+use, not history, and a superseded report keeps every check it passed — it is still
+evidence of what was submitted (PRD §05). **It is load-bearing**: a PR-11 rule may name
+`min_evidence_level`, and the mandatory test reports `EVIDENCE_BELOW_REQUIRED_LEVEL` with
+the level it saw, the level it needed and the next action; off-scale names, numeric ranks
+and the parameter on any other evaluator are refused. §01's register listing now counts
+the ladder per case. 49 tests in `tests/test_pr58_evidence_levels.py`; the design
+decisions are in [ADR 67](docs/what-and-why/67-a-level-records-a-check-not-a-grade.md),
+and `/health` moves to `pr-58`.
+
+```bash
+python3 -m app.evidence_levels scale  --db pilot.db
+python3 -m app.evidence_levels show   --db pilot.db --evidence EVD-…
+python3 -m app.evidence_levels ladder --db pilot.db --batch BAT-…
+curl -s $BASE/v1/evidence-files/$EVIDENCE/level | jq '.level, .holes, .next_action'
+```
+
 ## Implementation — PR 57: a change of plan as a first-class business outcome
 
 [docs/pr-57.md](docs/pr-57.md) closes the half of Delivery Plan §01 that had no record

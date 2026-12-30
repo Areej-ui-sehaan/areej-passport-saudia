@@ -1038,11 +1038,16 @@ def mandatory_evidence_test(store: Store, actor: Actor, evidence_id, *,
                             required_matrix, parameter="", method="",
                             requirement_kind="laboratory_scope",
                             require_recognition=None,
-                            sampled_at=None) -> dict:
+                            sampled_at=None, minimum_level=None) -> dict:
     """PR-37: satisfied only by a cleared file with an in-scope official
     reference (verified certificate).  A custody split record is not an
     official reference; an out-of-scope certificate preserves the report but
     fails this test.
+
+    ``minimum_level`` (PR-58) names a rung on the evidence-level scale the artefact
+    must have reached; the test then reports the level it saw and, when the artefact
+    is below it, a blocker naming both — instead of leaving the answer inside a
+    rationale sentence.
 
     ``requirement_kind`` says which question is being asked:
 
@@ -1086,8 +1091,23 @@ def mandatory_evidence_test(store: Store, actor: Actor, evidence_id, *,
                 comp = custody.custody_completeness(store, ev["batch_revision_id"])
                 if not comp["complete"]:
                     blockers.extend(comp["blockers"])
+            level = None
+            if minimum_level:
+                from . import evidence_levels
+                level = evidence_levels.level_requirement(
+                    store, actor, evidence_id, minimum_level)
+                if not level["satisfied"]:
+                    blockers.append({
+                        "code": "EVIDENCE_BELOW_REQUIRED_LEVEL",
+                        "message": ("The evidence has not reached the level this "
+                                    "policy requires."),
+                        "required_level": level["required_level"],
+                        "evidence_level": level["level"],
+                        "missing_rungs": level["missing"],
+                        "next_action": level["next_action"]})
             return {"evidence_id": evidence_id, "required_matrix": required_matrix,
                     "requirement_kind": requirement_kind,
+                    "evidence_level": level,
                     "satisfied": not (blockers or [d for d in deficiencies if d["open"]]),
                     "basis": "CONTRACTUAL_CUSTODY" if not blockers else None,
                     "blockers": blockers
@@ -1183,9 +1203,25 @@ def mandatory_evidence_test(store: Store, actor: Actor, evidence_id, *,
                 seen_ids.add(d["id"])
                 deficiencies.append(d)
     blockers.extend(_deficiency_blockers(deficiencies))
+    level = None
+    if minimum_level:
+        from . import evidence_levels
+        level = evidence_levels.level_requirement(store, actor, evidence_id,
+                                                  minimum_level)
+        if not level["satisfied"]:
+            blockers.append({
+                "code": "EVIDENCE_BELOW_REQUIRED_LEVEL",
+                "message": ("The evidence has not reached the level this policy "
+                            "requires; the artefact is preserved and the rule "
+                            "cannot rely on it yet."),
+                "required_level": level["required_level"],
+                "evidence_level": level["level"],
+                "missing_rungs": level["missing"],
+                "next_action": level["next_action"]})
     return {"evidence_id": evidence_id, "required_matrix": required_matrix,
             "requirement_kind": requirement_kind,
             "require_recognition": require_recognition,
+            "evidence_level": level,
             "satisfied": not blockers, "blockers": blockers,
             "deficiencies": deficiencies,
             "deficiencies_preserved": True,
