@@ -607,6 +607,38 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 61: four parties, none inferred
+
+[docs/pr-61.md](docs/pr-61.md) gives Delivery Plan §02's last Cheyenne distinction a row of
+its own: *"an **account holder**, **contractor**, **site operator** and **notice
+recipient** should be stored as different parties. The case supplies a useful dispute
+exercise."* The map already had three of the four; the addressee existed only as two
+columns on a notice, so a project could not say who its notices go to before somebody
+drafted one — and the short path was the wrong one, serve the account holder because they
+are the customer. `app/parties.py` adds `notice_recipient` as a **standing party**, named
+with the basis on which notices may be served on it, and refuses to derive any of the four
+from another: `same_as="account_holder"` is `422 NOTICE_RECIPIENT_INFERRED`, a
+designation without a basis is `MISSING_SERVICE_BASIS`, and designating needs
+`party_update` (`403 OUT_OF_SCOPE` for a records officer). `assert_serviceable` answers
+`DESIGNATED` / `DIFFERENT_PARTY` / `UNDESIGNATED`, and a `formal_notice` is gated at the
+commit point: served on another party it is `NOTICE_RECIPIENT_DIFFERS` unless the caller
+supplies a basis, which the notice then **keeps** (`service_basis_ref`) and the audit
+payload records with the state; on nobody designated it is `NOTICE_RECIPIENT_UNDESIGNATED`
+rather than a fall back to whoever is convenient. A phone call is contact, not service,
+and stays ungated. **An overlap is reported, not merged and not forbidden** — one identity
+holding two parties returns `collapsed` with `explicit: true`, both roles counted and
+`distinct_parties` beside them. 37 tests in `tests/test_pr61_parties.py`; the design
+decisions are in
+[ADR 70](docs/what-and-why/70-four-parties-none-inferred.md), and `/health` moves to
+`pr-61`.
+
+```bash
+python3 -m app.parties separation --db pilot.db --project PRJ-… --json
+python3 -m app.parties designate  --db pilot.db --project PRJ-… --org ORG-UTIL-DEMO \
+    --legal-name "Utility (fictional)" --service-basis "Contract clause 12.4 (fictional)"
+python3 -m app.parties check      --db pilot.db --project PRJ-… --org ORG-EPC-DEMO
+```
+
 ## Implementation — PR 60: the field question that can disprove the thesis
 
 [docs/pr-60.md](docs/pr-60.md) writes down §02's test instead of leaving it as a habit:

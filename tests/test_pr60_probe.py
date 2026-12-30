@@ -500,7 +500,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-60"))
+        self.assertEqual((status, body["release"]), (200, "pr-61"))
 
     def test_open_record_and_read_back(self):
         opened = self._open()

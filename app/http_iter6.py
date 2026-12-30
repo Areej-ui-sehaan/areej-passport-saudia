@@ -122,7 +122,8 @@ class Iter6Handlers:
             backup_ref=body.get("backup_ref") or "",
             backup_person_id=body.get("backup_person_id"),
             backup_org_id=body.get("backup_org_id"),
-            notice_type=body.get("notice_type") or "direct_contact")
+            notice_type=body.get("notice_type") or "direct_contact",
+            service_basis_ref=body.get("service_basis_ref") or "")
 
     def list_escalations(self, actor, params, query, body):
         return 200, {"items": escalation.list_escalation_notices(self.store, actor, params["hold_id"])}

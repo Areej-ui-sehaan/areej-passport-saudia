@@ -762,6 +762,7 @@ from .schema_handover import HANDOVER_SCHEMA
 from .schema_plan_change import PLAN_CHANGE_SCHEMA
 from .schema_leads import SCHEMA as LEADS_SCHEMA
 from .schema_probe import SCHEMA as PROBE_SCHEMA
+from .schema_parties import PARTIES_COLUMNS
 from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
 from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
@@ -854,6 +855,8 @@ class Store:
         for table, columns in PR35_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR36_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in PARTIES_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR37_COLUMNS.items():
             self._ensure_columns(table, columns)

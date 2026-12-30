@@ -21,6 +21,9 @@ PARTY_ROLES = [
     # PR-27/PR-28: a named disclosure reviewer and an exit custodian are
     # parties in their own right, never implied by a billing contact.
     "designated_reviewer", "records_custodian",
+    # PR-61 (Delivery Plan §02, Cheyenne): the party notices are served on is a standing
+    # party of its own, never inferred from the account holder or the contractor.
+    "notice_recipient",
 ]
 # Roles whose absence/delegation gap blocks a positive readiness result.
 REQUIRED_PARTY_ROLES = ["owner", "consent_holder", "ehs_lead",
@@ -79,12 +82,29 @@ def party_map(store: Store, project_id) -> list:
     return out
 
 
+def create_party_row(store: Store, project_id, party_role) -> None:
+    """Create an empty party row for a role (PR-61: a role added after the project)."""
+    if party_role not in PARTY_ROLES:
+        raise validation("party_role is not recognised.", allowed=PARTY_ROLES)
+    with store.tx() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO project_parties(project_id,party_role,organisation_id,"
+            "person_id,legal_name_snapshot,delegation_ref,source_ref,updated_at) "
+            "VALUES(?,?,NULL,NULL,'','','',?)", (project_id, party_role, now_iso()))
+
+
 def set_party(store: Store, actor: Actor, project_id, party_role, spec) -> dict:
     """Commit point: grants are re-read here (PR-02).  Suspending a delegate
     after a preview therefore fails this write with no decision event."""
     project = accessible_project_or_404(store, actor, project_id)
     if party_role not in PARTY_ROLES:
         raise validation("party_role is not recognised.", allowed=PARTY_ROLES)
+    if party_role == "notice_recipient":
+        # PR-61: the addressee carries the basis on which notices may be served on them,
+        # and is never copied from another role — enforced here so the generic write path
+        # cannot be used to bypass the designation path.
+        from . import parties as _parties
+        _parties.validate_designation(spec)
     check_action(store, actor, "party_update", project_id=project_id)
     with store.tx() as conn:
         conn.execute(

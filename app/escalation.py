@@ -92,7 +92,8 @@ def insert_notice(conn, actor: Actor, *, hold_id, batch_id, project_id,
                   notice_type="direct_contact", recipient_ref="",
                   recipient_person_id=None, recipient_org_id=None,
                   channel="phone", required=True, backup_ref="",
-                  backup_person_id=None, backup_org_id=None, now=None):
+                  backup_person_id=None, backup_org_id=None,
+                  service_basis_ref="", now=None):
     """Queue the direct-channel follow-up inside the caller's transaction."""
     now = now or now_iso()
     notice_id = new_id("ESC")
@@ -101,13 +102,13 @@ def insert_notice(conn, actor: Actor, *, hold_id, batch_id, project_id,
         "recipient_ref,recipient_person_id,recipient_org_id,channel,required_recipient,"
         "status,dispatch_status,delivery_status,acknowledgement_status,"
         "reconciliation_status,backup_ref,backup_person_id,backup_org_id,"
-        "created_by_person,created_by_org,created_at,updated_at) "
+        "created_by_person,created_by_org,created_at,updated_at,service_basis_ref) "
         "VALUES(?,?,?,?,?,?,?,?,?,?,'queued','queued','pending','pending','pending',"
-        "?,?,?,?,?,?,?)",
+        "?,?,?,?,?,?,?,?)",
         (notice_id, hold_id, batch_id, project_id, notice_type, recipient_ref or "",
          recipient_person_id, recipient_org_id, channel or "phone",
          1 if required else 0, backup_ref or "", backup_person_id, backup_org_id,
-         actor.person_id, actor.acting_org_id, now, now))
+         actor.person_id, actor.acting_org_id, now, now, service_basis_ref or ""))
     return notice_id
 
 
@@ -116,7 +117,8 @@ def create_escalation_notice(store: Store, actor: Actor, hold_id, *,
                              recipient_ref="", recipient_person_id=None,
                              recipient_org_id=None, channel="phone", required=True,
                              backup_ref="", backup_person_id=None,
-                             backup_org_id=None, notice_type="direct_contact") -> dict:
+                             backup_org_id=None, notice_type="direct_contact",
+                             service_basis_ref="") -> dict:
     hold = _require_hold_access(store, actor, _hold_row(store, hold_id))
     if hold["status"] in TERMINAL_HOLD_STATUSES:
         raise validation("This hold was already released; its history is "
@@ -133,6 +135,16 @@ def create_escalation_notice(store: Store, actor: Actor, hold_id, *,
     recipient = recipient_ref or hold.get("contact_ref") or ""
     if not recipient and not recipient_person_id:
         raise missing_basis("recipient_ref or recipient_person_id")
+    # PR-61: a formal notice is served on the party the record names as the notice
+    # recipient, or on another party with a basis that the notice keeps.
+    service = None
+    if chan == "formal_notice":
+        from . import parties as _parties
+        service = _parties.assert_serviceable(
+            store, actor, hold["project_id"],
+            recipient_org_id=recipient_org_id,
+            recipient_person_id=recipient_person_id,
+            service_basis_ref=service_basis_ref, formal=True)
     with store.tx() as conn:
         notice_id = insert_notice(
             conn, actor, hold_id=hold_id, batch_id=hold.get("batch_id"),
@@ -140,11 +152,16 @@ def create_escalation_notice(store: Store, actor: Actor, hold_id, *,
             recipient_ref=recipient, recipient_person_id=recipient_person_id,
             recipient_org_id=recipient_org_id, channel=chan, required=required,
             backup_ref=backup_ref, backup_person_id=backup_person_id,
-            backup_org_id=backup_org_id)
+            backup_org_id=backup_org_id,
+            service_basis_ref=(service or {}).get("service_basis_ref", ""))
         store.append_event(conn, organisation_id=actor.acting_org_id,
                            project_id=hold["project_id"], actor_person_id=actor.person_id,
                            action="ESCALATION_NOTICE_CREATED", entity_type="escalation_notice",
-                           entity_id=notice_id, payload={"hold_id": hold_id})
+                           entity_id=notice_id,
+                           payload={"hold_id": hold_id,
+                                    "service_state": (service or {}).get("state"),
+                                    "service_basis_ref": (service or {}).get(
+                                        "service_basis_ref") or None})
     return get_escalation_notice(store, actor, notice_id)
 
 

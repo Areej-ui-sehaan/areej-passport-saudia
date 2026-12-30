@@ -45,6 +45,7 @@ from .http_plan_changes import PlanChangeHandlers
 from .http_evidence_levels import EvidenceLevelHandlers
 from .http_leads import LeadHandlers
 from .http_probe import ProbeHandlers
+from .http_parties import PartyHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -68,7 +69,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers):
+             ProbeHandlers, PartyHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -598,6 +599,14 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/flush-probes/{probe_id}/records", self.record_flush)
         r("POST", "/v1/flush-probes/{probe_id}/close", self.close_probe)
         r("GET", "/v1/flush-probes/{probe_id}/report", self.probe_report)
+        # PR-61 (Delivery Plan §02, Cheyenne): an account holder, a contractor, a site
+        # operator and a notice recipient are four parties, and none is inferred.
+        r("GET", "/v1/projects/{project_id}/party-separation",
+          self.party_separation)
+        r("POST", "/v1/projects/{project_id}/notice-recipient",
+          self.designate_notice_recipient)
+        r("GET", "/v1/projects/{project_id}/notice-recipient/service-check",
+          self.notice_service_check)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -810,7 +819,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-60", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-61", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
