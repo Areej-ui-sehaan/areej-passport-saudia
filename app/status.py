@@ -437,7 +437,14 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
     remaining = None
     if cap_litres is not None:
         remaining = litres_to_str(max(cap_litres - covered_litres, Decimal(0)))
-    return {
+    # PR-54 / §31: whether a *current* decision may be displayed at all.  The EHS
+    # owner's default is "historical replay only, no current decision display", so
+    # the status surface asks the register rather than assuming it may present a
+    # current decision.  Imported here, not at module scope, because the register
+    # reads the rendered pages (and the pages read this module's labels).
+    from . import pilot_signoff as _signoff
+    display = _signoff.display_gate(store, actor, batch["project_id"])
+    out = {
         "batch_id": batch_id,
         "revision_id": selected_revision_id,
         "revision_no": rev_row["revision_no"] if rev_row else None,
@@ -474,7 +481,11 @@ def compute_status(store: Store, actor: Actor, batch_id, *, revision_id=None,
         "expires_at": iso_z(as_of_dt + timedelta(seconds=FRESHNESS_SECONDS)),
         "meaning": ("Current reliance is derived now; underlying decisions remain "
                     "historical facts. This status does not direct equipment operation."),
+        "display_mode": display["mode"],
+        "current_decision_display": display,
+        "presented_as": display["present_as"],
     }
+    return out
 
 
 def _histories(store: Store, batch, revision_id, leading, applicable_auth,
@@ -541,7 +552,8 @@ def list_statuses(store: Store, actor: Actor, *, project_id=None, as_of=None,
             continue
         out.append({"batch_id": st["batch_id"], "revision_id": st["revision_id"],
                     "status": st["status"], "reason_codes": st["reason_codes"],
-                    "as_of": st["as_of"], "expires_at": st["expires_at"]})
+                    "as_of": st["as_of"], "expires_at": st["expires_at"],
+                    "display_mode": st["display_mode"]})
     return out
 
 

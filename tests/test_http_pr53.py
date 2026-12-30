@@ -41,10 +41,11 @@ class Pr53HttpFixture(Pr24HttpFixture):
         return {row["area"]: row for row in body["areas"]}[area]
 
     def sign(self, token=None, **overrides):
+        """Sign as the named owner; the operations owner holds the officer token."""
         payload = dict(DECISION)
         payload.update(overrides)
         return self.call("POST", "/v1/pilot/decisions", payload,
-                         token=token or self.admin_tok)
+                         token=token or self.officer_tok)
 
     def sign_operations(self):
         status, body = self.sign()
@@ -149,7 +150,7 @@ class TestDecisionsOverHttp(Pr53HttpFixture):
         row = self.sign_operations()
         self.assertEqual(row["area"], "OPERATIONS")
         self.assertEqual(row["state"], "ACCEPTED")
-        self.assertEqual(row["recorded_by"], FARAH)
+        self.assertEqual(row["recorded_by"], MEERA)
         body = self.pilot()
         self.assertEqual(self.area_of(body, "OPERATIONS")["state"],
                          "AUTHORISED")
@@ -160,6 +161,14 @@ class TestDecisionsOverHttp(Pr53HttpFixture):
             token=self.admin_tok)
         self.assertEqual(status, 200, capability)
         self.assertTrue(capability["authorised"])
+
+    def test_a_decision_minuted_for_someone_else_is_refused(self):
+        status, body = self.call("POST", "/v1/pilot/decisions", dict(DECISION),
+                                 token=self.admin_tok)
+        self.assertEqual(status, 422, body)
+        self.assertEqual(body["code"], "NOT_THE_OWNER")
+        self.assertEqual(body["owner_person"], MEERA)
+        self.assertEqual(body["actor_person"], FARAH)
 
     def test_a_preparer_may_not_sign(self):
         status, body = self.sign(token=self.preparer_tok)
@@ -194,7 +203,7 @@ class TestDecisionsOverHttp(Pr53HttpFixture):
                 payload[field] = [] if field in ("evidence",
                                                  "requirement_ids") else ""
                 status, body = self.call("POST", "/v1/pilot/decisions",
-                                         payload, token=self.admin_tok)
+                                         payload, token=self.officer_tok)
                 self.assertEqual(status, 422, body)
                 self.assertEqual(body["code"], "MISSING_BASIS")
 

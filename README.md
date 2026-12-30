@@ -607,6 +607,40 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 54: the register on a page, signed by its owner, gating the display
+
+[docs/pr-54.md](docs/pr-54.md) closes the three limits PR-52 and PR-53 named for
+themselves. **The page**: `/app/pilot` is a core path — in `ui.PAGES`, in `ui.CORE_PATHS`,
+inside §29's accessibility audit — rendering §31's six owners, their artefacts, the default
+that holds while they are unsigned, the baseline version and ADR-01…06 with its reopen
+triggers, from the register's own data so it cannot drift from the API. It exposes no case
+data and carries one real control: a labelled project field and a button that reads
+`GET /v1/projects/{id}/pilot` with the demo session into a `role="status"` region. The
+audit now reports **8 pages and 224 checks, all passing** (was 7 and 196). **The
+signature**: a local decision is signed by its accountable owner — `record_decision`
+refuses a decision minuted on somebody else's behalf with `422 NOT_THE_OWNER`, naming both
+people, and the CLI gained `--person` so it signs as the owner it names. Withdrawal stays a
+stop rather than a signature, and remains audited. **The display gate**:
+`pilot_signoff.display_gate` reads the EHS row and returns `CURRENT_DECISION` or
+`HISTORICAL_REPLAY_ONLY`; `status.compute_status` now carries `display_mode`,
+`presented_as` and a `current_decision_display` block, `list_statuses` carries the mode per
+case, and snapshots record the mode they were taken under. On the seeded fixture the answer
+is the historical replay; signing the EHS row over present evidence switches it to a
+current decision, and a withdrawal or a baseline update returns it. The status *meaning* is
+untouched — the gate adds facts rather than rewriting what the authority tests assert. 23
+tests in `tests/test_pr54_register.py`; with the PR-47, PR-50, PR-51, PR-52, PR-53 and
+status/accessibility suites, 279 tests in 139.2 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1978 automated tests
+python3 -m app.pilot_signoff report                # the register, as before
+python3 -m app.pilot_signoff decision --area EHS --person PER-FARAH-DEMO \
+    --owner PER-FARAH-DEMO --owner-role org_admin --evidence INSTRUMENTS-2027 \
+    --effective-from 2026-12-01T00:00:00+00:00 --requirement PR-33 \
+    --changes-when A14 --decision "…"
+curl -s $BASE/v1/batches/$BATCH/status | jq .display_mode
+```
+
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
 
 [docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study
