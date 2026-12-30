@@ -525,6 +525,55 @@ python3 -m app.release_rehearsal run --release REL-… --record --approver PER-�
 python3 -m app.release_rehearsal report            # read the last run back
 ```
 
+## Implementation — PR 52: §31 — who signs off, and what remains open
+
+[docs/pr-52.md](docs/pr-52.md) covers PRD **§31**: the decision owners, their artefacts
+and the defaults that hold until they sign. `python3 -m app.pilot_signoff report` prints
+§31's six-row table as data — the artefacts each owner needs, the default in the PRD's
+own words, the requirement rows a decision there affects and the nine capabilities it
+withholds — with the readiness of each row computed from the product rather than from a
+signature. Twenty probes across the six rows read the delegation roster, the discovery
+record and the contact chain (EHS); retention schedules, field classification and the
+exit plan (records and counsel); verified legal entities, field responsibilities and the
+G5 economic basis (the sponsor); the recovery drill, a supported verifier, a passing
+acceptance run and open findings (engineering); staffed windows, attested escalation
+contacts, current fallbacks and the accessibility audit (operations); registered studies,
+promotion packets and both layers still disabled (research). On the seeded fixture five
+blocking defaults are in force and fifteen of twenty probes are present: the operations
+row is the one place the product already meets its owner, and the report says so instead
+of rounding it up. A probe the caller may not read becomes an absent finding, not an
+exception.
+
+`record_decision` requires §31's six fields — accountable owner with the role they hold,
+evidence references, effective date, affected requirements and the test that will change
+it — validates the requirements against §30's 47-row matrix and the change test against
+this repository's 21 acceptance tests, and refuses a future effective date, because a plan
+does not lift a default. Decisions are superseded rather than edited, a withdrawal returns
+the area to its default, and a decision recorded over absent artefacts is stored as
+`DECISION_LIVE_EVIDENCE_MISSING` with the default still in force. `record_baseline_update`
+takes §31's five triggers — role, reporting route, policy, retention obligation, external
+dependency — and computes the areas that must re-sign and the tests that will be re-run
+from the §32 replay matrix and §30's acceptance table; a signed area the update touches
+reads `RE_SIGNATURE_REQUIRED`, and an approval against the older baseline stops being
+current. `record_approval` names only capabilities whose owner has signed over present
+evidence: with none named it refuses with the open areas, their defaults and their missing
+evidence; a two-party project needs a partner-side approver, and a unilateral one is
+recorded with `independent_adoption: false` and §31's sentence as its claim. 64 tests in
+`tests/test_pr52_signoff.py` execute the register, its refusals, the re-signature rule and
+the command line; with the PR-47, PR-50, PR-51 and PR-41 suites it runs 253 tests in
+117.6 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1925 automated tests
+python3 -m app.pilot_signoff report                # the six owners, defaults, open items
+python3 -m app.pilot_signoff report --json
+python3 -m app.pilot_signoff decision --area OPERATIONS --owner PER-… \
+    --evidence ROSTER-2027 --effective-from 2026-12-01T00:00:00+00:00 \
+    --requirement PR-17 --changes-when A11 --decision "…"
+python3 -m app.pilot_signoff baseline --reason "…" --trigger role --requirement PR-17
+python3 -m app.pilot_signoff approve --release REL-… --approver PER-…
+```
+
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
 
 [docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study

@@ -652,6 +652,21 @@ def _required_rows() -> list:
     return rows
 
 
+#: §31's register validates the requirements a local decision affects against this
+#: same matrix, so a decision cannot name a requirement row the release does not
+#: carry.  Read as a function rather than a constant so the matrix stays in one
+#: place and the later module imports a name.
+def requirement_rows() -> list:
+    return _required_rows()
+
+
+def research_requirement_rows() -> list:
+    return [{"capability": capability, "requirements": list(requirements),
+             "signoff": signoff, "test": test, "layer": layer, "required": False}
+            for capability, requirements, signoff, test, layer
+            in _RESEARCH_CAPABILITIES]
+
+
 def traceability(store: Store, actor: Actor, release_ref) -> dict:
     """§30's table, computed: which rows have evidence, and which do not."""
     release_ref = _release(release_ref)
