@@ -766,6 +766,7 @@ from .schema_leads import SCHEMA as LEADS_SCHEMA
 from .schema_probe import SCHEMA as PROBE_SCHEMA
 from .schema_parties import PARTIES_COLUMNS
 from .schema_counting import COUNTING_SCHEMA
+from .schema_demand import DEMAND_SCHEMA
 from .schema_pr62 import PR62_COLUMNS
 from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
@@ -801,6 +802,7 @@ SCHEMA += HANDOVER_SCHEMA
 SCHEMA += PLAN_CHANGE_SCHEMA
 SCHEMA += LEADS_SCHEMA
 SCHEMA += COUNTING_SCHEMA
+SCHEMA += DEMAND_SCHEMA
 SCHEMA += PROBE_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA

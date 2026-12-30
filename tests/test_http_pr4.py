@@ -156,7 +156,7 @@ class TestPr4Http(HttpFixture):
         self.assertEqual(dispute["status"], "resolved")
 
         status, health = self.call("GET", "/health")
-        self.assertEqual(health["release"], "pr-63")
+        self.assertEqual(health["release"], "pr-64")
 
     def test_status_snapshot_over_http(self):
         preparer = self.dev_token(ASHA, EPC_ORG)

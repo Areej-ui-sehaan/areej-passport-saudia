@@ -607,6 +607,40 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 64: demand is an intention, not a count
+
+[docs/pr-64.md](docs/pr-64.md) takes §03's opening warning — *"CBRE's December 2026 survey
+reports Mumbai as an expansion location for 83% of its surveyed operators … These are stated
+intentions within a survey. They support an interview sequence. They cannot be converted into
+flush counts, market share or software spending"* — and keeps the intention and the count in
+separate records. `app/demand.py`: **a claim** carries its publisher, source, date, the
+**surveyed base**, the statement and — required — what it does **not** support; the read
+returns `supports: ["an interview sequence"]`, `is_a_count: false`, and the conversion is
+refused *by name* (`INTENTION_IS_NOT_A_COUNT`, `MARKET_SHARE_IS_NOT_DERIVED`,
+`SPEND_ESTIMATE_IS_NOT_DERIVED`, `PROBABILITY_IS_NOT_DERIVED`) on a route whose only
+behaviour is refusing. A claim cannot source a counted input either. **A prospect list** is
+arithmetic over records: accounts each carrying their source, three judged inputs each with
+`source_ref` + `obtained_on` (`INPUT_NEEDS_A_SOURCE`), no silent replacement
+(`INPUT_ALREADY_RECORDED` → `REPLACE_THE_INPUT`), and **a developer and its contractor counted
+once** via `parent_account_ref` (`accounts_rolled_up`). §03's own arithmetic is the acceptance
+test: 10 × 2 × 6 × 50% = **60 cases** = ten six-case packages at ₹1,80,000 = **₹18,00,000**,
+four of ten → **₹7,20,000**. Every result is `is_a_ceiling: true`, `not_a_forecast: true`,
+`decides: false`, carries §03's `before_underwriting_scale` instruction, and contains no
+market share, spend or probability at all; it refuses to compute with an input missing
+(`INPUTS_NOT_SOURCED`) or with no accounts. 44 tests in `tests/test_pr64_demand.py`; the
+design decisions are in [ADR 73](docs/what-and-why/73-a-figure-is-not-a-market.md), and
+`/health` moves to `pr-64`.
+
+```bash
+python3 -m app.demand claim  --db study.db --publisher "CBRE (fictional)" --figure 83% \
+    --base "operators surveyed in India (fictional)" --statement "Mumbai named (fictional)" \
+    --published-on 2026-12-18 --source "https://cbre.example/press (fictional)"
+python3 -m app.demand list   --db study.db --label "Illustrative list (fictional)" \
+    --as-of 2026-12-20 --fee 180000 --fee-basis "Trial fee (fictional)"
+python3 -m app.demand size   --db study.db --list PLS-… --purchases 4
+python3 -m app.demand convert --db study.db --claim CLM-… --to market_share   # refuses
+```
+
 ## Implementation — PR 63: the case is the unit, and it is counted once
 
 [docs/pr-63.md](docs/pr-63.md) takes §03's counting paragraph — *"use a **case** for one
