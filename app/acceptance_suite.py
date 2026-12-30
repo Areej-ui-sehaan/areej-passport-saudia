@@ -678,8 +678,11 @@ def run_report(store: Store, run_id=None) -> dict:
     if run_id:
         row = store.q1("SELECT * FROM acceptance_runs WHERE id=?", (run_id,))
     else:
-        row = store.q1("SELECT * FROM acceptance_runs ORDER BY started_at DESC, "
-                       "rowid DESC LIMIT 1")
+        # §29's runs share the table with §30's release rehearsals, so "the last
+        # run" means the last run *of this suite* — otherwise the report would read
+        # a report body it does not understand.
+        row = store.q1("SELECT * FROM acceptance_runs WHERE fixture=? "
+                       "ORDER BY started_at DESC, rowid DESC LIMIT 1", (FIXTURE,))
     if not row:
         raise ApiError(404, "RUN_NOT_FOUND", "That acceptance run is not recorded.",
                        next_actions=["RUN_SUITE"])
@@ -1747,6 +1750,15 @@ def _path_a07(ctx) -> dict:
 _PATH_FUNCS = {"A01": _path_a01, "A02": _path_a02, "A03": _path_a03,
                "A04": _path_a04, "A05": _path_a05, "A06": _path_a06,
                "A07": _path_a07}
+
+
+# ------------------------------------------------------------- §30 reuse facade --
+#: §30's release and recovery tests need the same three-artefact discipline as §29
+#: (a visible result, the bytes exported from it, and an offline verification of
+#: those bytes).  They are aliased here so the later rehearsal module imports a
+#: name rather than reaching into a private helper.
+probe = _probe
+visible_result = _visible_result
 
 
 # ---------------------------------------------------- §29 required automation --

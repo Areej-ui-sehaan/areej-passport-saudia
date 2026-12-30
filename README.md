@@ -471,6 +471,60 @@ python3 -m app.acceptance_suite run --tier RELEASE_CANDIDATE
 python3 -m app.acceptance_suite report --run RUN-...
 ```
 
+## Implementation — PR 51: the §30 release and recovery rehearsal
+
+[docs/pr-51.md](docs/pr-51.md) covers PRD **§30**: the release and recovery tests.
+`python3 -m app.release_rehearsal run` executes **A08–A13** in a clean store per test
+and keeps §29's three artefacts for each — the visible result, the persisted events and
+an independent `FULL` export verified offline against a trust policy assembled from the
+package's own signer and time-source keys, with the journal head as the witnessed
+checkpoint. **A08** proves the verifier distinguishes four answers rather than four
+failures: a removed object is `INCOMPLETE`/`MISSING_REQUIRED_FILE`, an altered byte is
+`FAILED_INTEGRITY`/`DIGEST_MISMATCH`, an emptied timestamp chain or a trust source
+without the signer is `INDETERMINATE_TRUST`, and an older snapshot is `HISTORICAL_ONLY`
+with `freshness: historical` — a case that fails if the intact prefix reports itself
+fresh. The index is repaired in the tampered copies, because otherwise the digest fails
+first and masks the case under test. **A09** releases one of two holds with a documented
+basis and shows the other still binding through a deletion request and a payer
+termination (both `RETAINED`), retrieval still succeeding, and a `REDACTED` derivative
+that carries `[WITHHELD]`, no contact value found in the full package, and
+`HIDDEN_METADATA` among its omissions. **A10** restores an isolated copy with the
+committed stop deleted (`BLOCKED`/`COMMITTED_STOP_MISSING`, `reopen` refused with
+`RECOVERY_NOT_RECONCILED`), compares a second copy that is behind the receipts (which
+reconciles *inside* the documented five-minute loss window — the comparison and its gap
+are the requirement, not a block), and closes a load window with a qualified verdict and
+documented targets. **A11** reads the rendered pages (196/196 structural checks over 7
+pages, 200% zoom hiding no decision text), asserts the keyboard path to `Report a stop`
+and a staffed, attested duty number, then interrupts `current_status`: two groups alerted,
+reliance blocked, a refusal of `503 DEPENDENCY_UNAVAILABLE` naming the check, the incident
+and `CONTACT_THE_STAFFED_GROUP`, reads still available, and closure only after two
+call-back references. **A12/A13** run the product's own research replays and add what a
+replay cannot assert about itself — authority counts unchanged, `can_issue_authorization`
+false everywhere, a disabled layer refusing with `LAYER_DISABLED`, and a −8.0 hour lead
+time displayed rather than hidden; `record_rehearsal` records them as `NOT_APPLIED`
+because §30 makes them gates for their own research releases, not pilot claims. Eight
+negatives that span releases are executed with the severity the policy applies —
+daylight-saving ambiguity, adjacent intervals, a revoked invitation, an uncertain clock,
+a download that rechecks entitlement, a provider retry after closure, a verifier that
+stops before the retention horizon, and a waiver that cannot lower a severity-0 class or
+cover another test. The retry negative **found a defect**: `exit_delivery.record_acceptance`
+recomputed the delivery status without checking `deactivated_at`, so a repeated provider
+call reopened a closed account and claimed a second receipt; it now keeps the account
+closed, preserves the original receipt and appends no duplicate event, pinned by
+`tests/test_pr28_exit.py`. Failing tests are mapped to their PR-47 failure class and the
+severity policy yields `HOLD` (severity 0, not waivable), `EXPAND_AFTER_FIXES`
+(severity 1) or `READY`; the ADR-01…06 decision log is printed with each default and its
+reopen trigger, and `release_block` reads the final acceptance record and traceability
+table from the register rather than writing its own.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1861 automated tests
+python3 -m app.release_rehearsal run               # A08–A13 + 8 negatives
+python3 -m app.release_rehearsal run --tests A08,A09 --json
+python3 -m app.release_rehearsal run --release REL-… --record --approver PER-…
+python3 -m app.release_rehearsal report            # read the last run back
+```
+
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
 
 [docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study
