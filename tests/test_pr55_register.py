@@ -478,14 +478,6 @@ class TheRegisterListing(RegisterFixture):
         self.assertEqual(caught.exception.status, 404)
 
 
-class TheReleaseMarker(Pr31HttpFixture):
-    """The register ships with the marker the rest of the surface reports."""
-
-    def test_the_health_marker_names_this_release(self):
-        status_code, body = self.call("GET", "/health")
-        self.assertEqual((status_code, body["release"]), (200, "pr-55"))
-
-
 class TheRegisterOverHttp(Pr31HttpFixture):
     def body(self, text, **overrides):
         body = {"site_label": LABEL, "source_name": "sheet.csv", "content": text}

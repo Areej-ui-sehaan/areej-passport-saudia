@@ -607,6 +607,41 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 56: the returned handover file
+
+[docs/pr-56.md](docs/pr-56.md) closes the other half of Delivery Plan §01: the first
+customer should be able to show *a returned handover file*, and the reviewer's answer
+could only enter the product as a receipt reference (PR-13), item-level questions
+(PR-14) or a regulator-issued native artefact (PR-38). `app/handover.py` files the file
+itself. **The file has to identify its packet**: a returned manifest must state the
+digest it answers, so a file without one is `RETURNED_PACKET_UNIDENTIFIED` and a file
+naming a different packet is `RETURNED_FOR_ANOTHER_PACKET` with both digests — the
+alternative is one packet's refusal filed against another packet's acceptance. **Our own
+packet is not a return**: the bytes are digested against every rendering the product can
+emit, so handing back the sealed manifest marked "accepted" is
+`RETURNED_FILE_IS_THE_OUTBOUND_PACKET`. **The recorder is not the issuer** (a contractor
+cannot return its own submission), and a return cannot precede dispatch. **The claim is
+not a decision**: `accepted` / `accepted_with_queries` / `refused` / `no_decision_yet`
+are stored beside a snapshot of what the register actually held — receipt, decisions,
+open questions — and the disagreement is reported with its next action
+(`RECORD_THE_DECISION`, `REVIEW_THE_CLAIM`), while every answer carries
+`changes_status: false` and no decision, signature or submission row is written. **A line
+we never sent is kept and refused** (`RETURNED_ITEM_NOT_IN_PACKET`), and a claim that an
+artefact was queried does not become a question in a reviewer's name. The receipt stays
+its own fact: filing alone records none; a supplied reference goes through
+`submissions.record_reviewer_receipt` with its own refusals. The same bytes are one
+return, and `GET /v1/projects/{id}/returns` also reports dispatched packets with no
+return. 44 tests in `tests/test_pr56_handover.py`; the design decisions are in
+[ADR 65](docs/what-and-why/65-a-returned-file-is-a-claim.md), and `/health` moves to
+`pr-56`.
+
+```bash
+python3 -m app.handover record --db pilot.db --submission SUB-… --file returned.csv \
+    --issuer ORG-UTIL-DEMO --outcome accepted --digest 8e77ee…
+python3 -m app.handover list   --db pilot.db --project PRJ-…
+curl -s $BASE/v1/projects/$PROJECT/returns | jq '.count, .outstanding'
+```
+
 ## Implementation — PR 55: reading the customer's own commissioning register
 
 [docs/pr-55.md](docs/pr-55.md) closes the first half of Delivery Plan §01: the first

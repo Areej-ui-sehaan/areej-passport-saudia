@@ -40,6 +40,7 @@ from .http_advisory_inbox import AdvisoryInboxHandlers
 from .http_planning_study import PlanningStudyHandlers
 from .http_pilot_signoff import PilotSignoffHandlers
 from .http_register import RegisterHandlers
+from .http_handover import HandoverHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -61,7 +62,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
-             PilotSignoffHandlers, RegisterHandlers):
+             PilotSignoffHandlers, RegisterHandlers, HandoverHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -548,6 +549,14 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/projects/{project_id}/register/imports/{import_id}",
           self.get_import)
         r("GET", "/v1/projects/{project_id}/cases", self.list_cases)
+        # PR-56 (Delivery Plan §01): the returned handover file — the reviewer's
+        # answer about a sealed packet, which is not a decision.
+        r("POST", "/v1/submissions/{submission_id}/returns",
+          self.file_handover_return)
+        r("GET", "/v1/submissions/{submission_id}/returns",
+          self.list_handover_returns)
+        r("GET", "/v1/returns/{return_id}", self.get_handover_return)
+        r("GET", "/v1/projects/{project_id}/returns", self.list_project_returns)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -760,7 +769,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-55", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-56", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
