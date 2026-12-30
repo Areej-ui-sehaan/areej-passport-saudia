@@ -65,7 +65,7 @@ import io
 import json
 import sys
 
-from . import auth, cases, projects, quantities
+from . import auth, cases, plan_changes, projects, quantities
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, missing_basis, validation
@@ -867,9 +867,44 @@ def list_cases(store: Store, actor: Actor, project_id, *, outcome=None,
         for name in ATTRIBUTES:
             if not _text((item["register"] or {}).get(name)):
                 unrecorded[name] += 1
+    # PR-57: §01's "change of plan" half. A case whose plan changed is listed with
+    # the plan that is actually in force, and the project says how many cases are no
+    # longer evidence for the plan they were sealed under (PRD §25).
+    summaries = plan_changes.plan_summaries(store, project_id)
+    for item in items:
+        summary = summaries.get(item["batch_id"])
+        item["plan"] = {
+            "plan_status": summary["plan_status"] if summary else "AS_SEALED",
+            "presentation_basis": (summary["presentation_basis"] if summary
+                                   else plan_changes.PRESENTATION["AS_SEALED"]),
+            "evidence_for_original_plan": (summary["evidence_for_original_plan"]
+                                           if summary else True),
+            "change_count": summary["count"] if summary else 0,
+            "kinds": summary["kinds"] if summary else [],
+            "effective_destination": (summary["effective_destination"]
+                                      if summary else None),
+            "effective_litres": summary["effective_litres"] if summary else None,
+            "effective_change_id": (summary["effective_change_id"]
+                                    if summary else None),
+        }
+    plan_counts = {"count": 0, "changed_cases": 0, "abandoned_cases": 0,
+                   "by_kind": {},
+                   "not_evidence_for_the_original_plan": 0}
+    for item in items:
+        plan = item["plan"]
+        plan_counts["count"] += plan["change_count"]
+        for kind in plan["kinds"]:
+            plan_counts["by_kind"][kind] = plan_counts["by_kind"].get(kind, 0) + 1
+        if plan["plan_status"] == "CHANGED":
+            plan_counts["changed_cases"] += 1
+        elif plan["plan_status"] == "ABANDONED":
+            plan_counts["abandoned_cases"] += 1
+        if not plan["evidence_for_original_plan"]:
+            plan_counts["not_evidence_for_the_original_plan"] += 1
     return {"project_id": project_id, "cases": items, "count": len(items),
             "imported": imported_count,
             "by_outcome": by_outcome, "unrecorded": unrecorded,
+            "plan_changes": plan_counts,
             "rule": RULE}
 
 
