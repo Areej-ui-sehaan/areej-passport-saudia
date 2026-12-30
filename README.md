@@ -574,6 +574,39 @@ python3 -m app.pilot_signoff baseline --reason "…" --trigger role --requiremen
 python3 -m app.pilot_signoff approve --release REL-… --approver PER-…
 ```
 
+## Implementation — PR 53: §31 on the wire — the pilot register as a product surface
+
+[docs/pr-53.md](docs/pr-53.md) carries PR-52's register onto the documented API, because
+§31 is a meeting: owners sign, somebody minutes the decisions, both organisations read
+what is open. Twelve routes cover the state, one owner's row, the nine capabilities, the
+local decisions and their withdrawal, the baseline versions and the update that puts an
+area back to sign-off, the approvals and the ADR-01…06 log. Project-scoped reads require
+access to that project and conceal one the caller cannot see (`404 NOT_FOUND`); the
+register's own history asks for the org-level `search` action. The signature now has its
+own action: `pilot_signoff` is held by the six owners' roles — `org_admin`,
+`utility_decision_officer`, `records_officer`, `contractor_signatory` — and sits in
+`SENSITIVE_ACTIONS`, so a decision that lifts a default always needs an MFA-verified
+session. That fixed PR-52's gate in both directions: a records officer can now record
+their own row, and a preparer still cannot sign at all. The owner and the recorder remain
+separate fields, so a records officer may minute the EHS row and the record still says
+whose decision it was. Every refusal travels intact — `409 PILOT_NOT_APPROVED` with the
+open areas, their defaults and missing evidence; `422` for an unknown area, capability,
+trigger or requirement, a missing field, or `limit=lots`; `403 OUT_OF_SCOPE` for a
+preparer and `403 MFA_REQUIRED` for an unverified session. The `/health` release marker
+moves `pr-49` → `pr-53`, and the twenty-five assertions across the existing HTTP modules
+were updated in the same commit — a marker, not a behaviour. 26 tests in
+`tests/test_http_pr53.py` drive a real `ThreadingHTTPServer`; with `test_pr52_signoff`,
+`test_http_pr49` and `test_pr31_access` they run 168 tests in 67.2 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1953 automated tests
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/projects/$PID/pilot
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/projects/$PID/pilot/areas/EHS
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
+curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
+     $BASE/v1/pilot/decisions
+```
+
 ## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
 
 [docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study

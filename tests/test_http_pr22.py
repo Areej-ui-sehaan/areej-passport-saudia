@@ -57,7 +57,7 @@ class TestPr22Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-49")
+        self.assertEqual(body["release"], "pr-53")
 
     def test_fractional_window_days_refused_over_http(self):
         officer_tok = self.dev_token(MEERA, "ORG-UTIL-DEMO")
