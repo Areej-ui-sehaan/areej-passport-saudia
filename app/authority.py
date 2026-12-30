@@ -44,7 +44,8 @@ EVALUATOR_VERSION = "pr33-scope-evaluator-2"
 TRANSITION_STATES = {"none", "renewal_pending", "appeal_pending", "unresolved"}
 BASIS_KINDS = {"source_text", "documented_determination", "issuer_clarification",
                "statutory_rule"}
-SCOPE_DIMENSIONS = ("jurisdiction", "holder", "parcel", "phase", "point", "stream")
+SCOPE_DIMENSIONS = ("jurisdiction", "holder", "parcel", "phase", "building",
+                    "process", "point", "stream")
 OBLIGATIONS = ("site", "network", "destination")
 SUPPORT_MODES = ("RECORDED_BASIS", "VERIFIED_INAPPLICABLE", "STANDING_BASIS",
                  "EVENT_SPECIFIC_DECISION", "EXEMPTION")
@@ -95,6 +96,7 @@ def eligibility_for(store: Store, version_id) -> str:
 # --------------------------------------------------------------- profiles --
 def create_profile(store: Store, actor: Actor, *, project_id, programme, facility_id,
                    parcel_ref="", phase, receiving_point, route,
+                   building_ref="", process_ref="",
                    timezone_name="Asia/Kolkata", instrument_ref="",
                    effective_from=None, effective_to=None, official_channel="",
                    suspension_scope="", assets=None, change_reason="Initial profile",
@@ -116,9 +118,11 @@ def create_profile(store: Store, actor: Actor, *, project_id, programme, facilit
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO authority_profiles(id,project_id,programme,facility_id,"
-            "parcel_ref,phase,created_by_org,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            "parcel_ref,phase,building_ref,process_ref,created_by_org,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
             (profile_id, project_id, str(programme).strip(), str(facility_id).strip(),
-             parcel_ref or "", str(phase).strip(), actor.acting_org_id, now_iso()))
+             parcel_ref or "", str(phase).strip(), str(building_ref or "").strip(),
+             str(process_ref or "").strip(), actor.acting_org_id, now_iso()))
         _insert_version(conn, store, actor, profile_id, 1, receiving_point, route,
                         timezone_name, instrument_ref, eff_from, eff_to,
                         official_channel, suspension_scope,
@@ -129,7 +133,9 @@ def create_profile(store: Store, actor: Actor, *, project_id, programme, facilit
                            actor_person_id=actor.person_id, action="PROFILE_CREATED",
                            entity_type="authority_profile", entity_id=profile_id,
                            payload={"programme": str(programme).strip(),
-                                    "receiving_point": receiving_point})
+                                    "receiving_point": receiving_point,
+                                    "building_ref": str(building_ref or "").strip(),
+                                    "process_ref": str(process_ref or "").strip()})
     return get_profile(store, actor, profile_id)
 
 
@@ -298,14 +304,16 @@ def _validate_supersedes(store: Store, supersedes_id, *, issuer_ref) -> dict:
 def record_instrument(store: Store, actor: Actor, *, profile_version_id,
                       issuer_ref, instrument_type, source_ref, holder_org_id=None,
                       parcel_ref="", phase="", point_ref="", stream_category="",
+                      building_ref="", process_ref="",
                       validity_mode="unknown", printed_valid_from=None,
                       printed_valid_to=None, supersedes_id=None,
                       instrument_status="recorded", jurisdiction=DEFAULT_JURISDICTION,
                       transition_state="none", transition_ref="") -> dict:
     """Record an instrument as its RECORDER, never as its issuer.
 
-    The instrument is scoped on six dimensions - jurisdiction, holder, parcel,
-    phase, point and stream - and its printed dates are preserved verbatim.  A
+    The instrument is scoped on eight dimensions - jurisdiction, holder, parcel,
+    phase, building, process, point and stream (PR-33's six, plus §02's building
+    and process in PR-62) - and its printed dates are preserved verbatim.  A
     blank expiry is stored as blank and never passes (A14).  Supersession is
     recorded on both rows; cancellation is a separate act with its own basis.
     """
@@ -358,13 +366,15 @@ def record_instrument(store: Store, actor: Actor, *, profile_version_id,
     with store.tx() as conn:
         conn.execute(
             "INSERT INTO instruments(id,issuer_ref,instrument_type,source_ref,holder_org_id,"
-            "parcel_ref,phase,point_ref,stream_category,validity_mode,printed_valid_from,"
+            "parcel_ref,phase,point_ref,stream_category,building_ref,process_ref,"
+            "validity_mode,printed_valid_from,"
             "printed_valid_to,supersedes_id,instrument_status,recorded_by,created_at,"
             "jurisdiction,profile_version_id,transition_state,transition_ref)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (instrument_id, str(issuer_ref).strip(), instrument_type,
              str(source_ref).strip(), (str(holder_org_id).strip() if holder_org_id else None),
              parcel_ref or "", phase or "", point_ref or "", stream_category or "",
+             str(building_ref or "").strip(), str(process_ref or "").strip(),
              validity_mode, printed_valid_from or None, printed_valid_to or None,
              previous.get("id") or None, instrument_status,
              actor.person_id, now, jurisdiction or "",
@@ -772,13 +782,19 @@ def _scope_matches(finding, profile, version, stream_category):
 def instrument_scope_check(instrument, profile, version, *, jurisdiction="",
                            holder_org_id=None, parcel_ref="",
                            stream_category="") -> tuple:
-    """PR-33: the instrument must be scoped to the proposal on jurisdiction,
-    holder, parcel, phase, point and stream.
+    """PR-33 (six dimensions) and PR-62 (building and process): the instrument must be
+    scoped to the proposal on jurisdiction, holder, parcel, phase, building, process,
+    point and stream.
 
     A blank on the instrument is reported, never inherited: an order that does
     not say whose it is, or which parcel it covers, cannot be relied on.  A
-    blank phase, point or stream is a *narrowing* left to the finding, so those
-    three compare only when the instrument states them.
+    blank phase, building, process, point or stream is a *narrowing* left to the
+    finding, so those compare only when the instrument states them.
+
+    PR-62 closes §02's gap: an order that names a building or a process cannot be
+    relied on for a proposal that names a different one, and cannot be relied on
+    at all for a proposal that names none — *"a campus name match cannot
+    establish coverage for an extension."*
     """
     reasons = []
     version_jurisdiction = (version["jurisdiction"] if "jurisdiction" in version.keys()
@@ -801,6 +817,23 @@ def instrument_scope_check(instrument, profile, version, *, jurisdiction="",
         reasons.append("PARCEL_MISMATCH")
     if instrument["phase"] and instrument["phase"] != profile["phase"]:
         reasons.append("PHASE_MISMATCH")
+    # PR-62: a building and a process are dimensions of coverage, not decoration.  An
+    # order that states one is *narrower* than the parcel; it can only be relied on where
+    # the proposal says the activity is in that building, running that process.
+    if str(instrument["building_ref"] or "").strip():
+        site_building = str(profile["building_ref"] or "").strip() \
+            if "building_ref" in profile.keys() else ""
+        if not site_building:
+            reasons.append("BUILDING_NOT_STATED_FOR_ACTIVITY")
+        elif str(instrument["building_ref"]).strip() != site_building:
+            reasons.append("BUILDING_MISMATCH")
+    if str(instrument["process_ref"] or "").strip():
+        site_process = str(profile["process_ref"] or "").strip() \
+            if "process_ref" in profile.keys() else ""
+        if not site_process:
+            reasons.append("PROCESS_NOT_STATED_FOR_ACTIVITY")
+        elif str(instrument["process_ref"]).strip() != site_process:
+            reasons.append("PROCESS_MISMATCH")
     if instrument["point_ref"] and \
             instrument["point_ref"] != version["receiving_point"]:
         reasons.append("POINT_MISMATCH")
@@ -904,7 +937,7 @@ def evaluate(store: Store, actor: Actor, *, profile_version_id,
     """PR-33/PR-34: evaluate site / network / destination obligations
     independently.  A verified prohibition forces HELD overall.
 
-    Every instrument is checked on the six scope dimensions and on its
+    Every instrument is checked on the eight scope dimensions and on its
     validity before it may satisfy anything (A14)."""
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
@@ -1260,7 +1293,7 @@ def list_assessments(store: Store, actor: Actor, profile_version_id):
 def instrument_snapshot(store: Store, actor: Actor, profile_version_id,
                         stream_category="") -> dict:
     """What the pilot has on file for one profile version, and what each
-    instrument is worth: scope on six dimensions, validity, transition."""
+    instrument is worth: scope on eight dimensions, validity, transition."""
     version = store.q1("SELECT * FROM authority_profile_versions WHERE id=?",
                        (profile_version_id,))
     if not version:

@@ -819,7 +819,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-61", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-62", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -978,6 +978,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             k: body.get(k) for k in
             ("profile_version_id", "issuer_ref", "instrument_type", "source_ref",
              "holder_org_id", "parcel_ref", "phase", "point_ref", "stream_category",
+             "building_ref", "process_ref",
              "validity_mode", "printed_valid_from", "printed_valid_to",
              "supersedes_id", "instrument_status", "jurisdiction",
              "transition_state", "transition_ref") if body.get(k) is not None})
@@ -1620,6 +1621,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
 def _profile_kwargs(body):
     keys = ("project_id", "programme", "facility_id", "parcel_ref", "phase",
+            "building_ref", "process_ref",
             "receiving_point", "route", "timezone_name", "instrument_ref",
             "effective_from", "effective_to", "official_channel",
             "suspension_scope", "assets", "change_reason", "jurisdiction")
