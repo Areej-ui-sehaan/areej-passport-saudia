@@ -42,6 +42,7 @@ from .http_pilot_signoff import PilotSignoffHandlers
 from .http_register import RegisterHandlers
 from .http_handover import HandoverHandlers
 from .http_plan_changes import PlanChangeHandlers
+from .http_evidence_levels import EvidenceLevelHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -64,7 +65,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
-             PlanChangeHandlers):
+             PlanChangeHandlers, EvidenceLevelHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -567,6 +568,11 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("GET", "/v1/batches/{batch_id}/plan", self.case_plan)
         r("GET", "/v1/projects/{project_id}/plan-changes",
           self.list_project_plan_changes)
+        # PR-58 (Delivery Plan §01, Gap 4): evidence levels as a machine-readable
+        # scale — what has been checked about an artefact, and what has not.
+        r("GET", "/v1/evidence-levels/scale", self.evidence_level_scale)
+        r("GET", "/v1/evidence-files/{evidence_id}/level", self.evidence_level)
+        r("GET", "/v1/batches/{batch_id}/evidence-levels", self.evidence_ladder)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -779,7 +785,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-57", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-58", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
@@ -1498,7 +1504,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
             parameter=query.get("parameter") or "",
             method=query.get("method") or "",
             requirement_kind=query.get("requirement_kind") or "laboratory_scope",
-            sampled_at=query.get("sampled_at") or None)
+            sampled_at=query.get("sampled_at") or None,
+            minimum_level=query.get("minimum_level") or None)
 
     # --------------------------------------------------- PR-36 transport --
     def create_consignment(self, actor, params, query, body):

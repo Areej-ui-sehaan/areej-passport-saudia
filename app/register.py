@@ -65,7 +65,7 @@ import io
 import json
 import sys
 
-from . import auth, cases, plan_changes, projects, quantities
+from . import auth, cases, evidence_levels, plan_changes, projects, quantities
 from .auth import Actor
 from .db import Store
 from .errors import ApiError, missing_basis, validation
@@ -887,6 +887,33 @@ def list_cases(store: Store, actor: Actor, project_id, *, outcome=None,
             "effective_change_id": (summary["effective_change_id"]
                                     if summary else None),
         }
+    # PR-58: §01's "evidence available at decision time", counted on the scale rather
+    # than narrated. A case reports how many artefacts reach each rung and how many
+    # are unrecorded, so the register can say what the evidence was worth checking.
+    evidence_counts = {"basis": "listed_cases", "files": 0,
+                       "by_level": {name: 0 for name in evidence_levels.LEVELS},
+                       "with_holes": 0, "disputed": 0, "usable_by_rules": 0,
+                       "unrecorded": {"not_cleared": 0, "fields_unverified": 0,
+                                      "scope_unverified": 0,
+                                      "not_externally_signed": 0}}
+    for item in items:
+        ladder = evidence_levels.ladder(store, actor, item["batch_id"])
+        item["evidence"] = {
+            "files": ladder["count"], "by_level": ladder["by_level"],
+            "reaches": ladder["reached"], "with_holes": ladder["with_holes"],
+            "disputed": len(ladder["disputed"]),
+            "usable_by_rules": len(ladder["usable_by_rules"]),
+            "unrecorded": ladder["unrecorded"],
+        }
+        for name, count in ladder["by_level"].items():
+            evidence_counts["by_level"][name] = (
+                evidence_counts["by_level"].get(name, 0) + count)
+        evidence_counts["files"] += ladder["count"]
+        evidence_counts["with_holes"] += ladder["with_holes"]
+        evidence_counts["disputed"] += len(ladder["disputed"])
+        evidence_counts["usable_by_rules"] += len(ladder["usable_by_rules"])
+        for name, count in ladder["unrecorded"].items():
+            evidence_counts["unrecorded"][name] += count
     plan_counts = {"count": 0, "changed_cases": 0, "abandoned_cases": 0,
                    "by_kind": {},
                    "not_evidence_for_the_original_plan": 0}
@@ -905,6 +932,7 @@ def list_cases(store: Store, actor: Actor, project_id, *, outcome=None,
             "imported": imported_count,
             "by_outcome": by_outcome, "unrecorded": unrecorded,
             "plan_changes": plan_counts,
+            "evidence_levels": evidence_counts,
             "rule": RULE}
 
 

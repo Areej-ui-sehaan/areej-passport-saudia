@@ -88,6 +88,18 @@ def _validate_params(kind: str, params: dict, code: str) -> None:
         v = params["required_matrix"]
         if not isinstance(v, str) or not v.strip():
             bad("required_matrix must be a non-empty string.")
+    if "min_evidence_level" in params:
+        # PR-58: a rule may require a rung on the evidence-level scale. It is a
+        # vocabulary member, not free text, and it only means anything on the
+        # evidence evaluator.
+        from . import evidence_levels
+        if kind != "EVIDENCE_MANDATORY":
+            bad("min_evidence_level belongs to an EVIDENCE_MANDATORY rule; "
+                "no other evaluator reads evidence levels.")
+        try:
+            evidence_levels.normalise_level(params["min_evidence_level"])
+        except ApiError as error:
+            bad(error.message)
     if kind == "MANUAL_ATTESTATION" and "attestation_field" in params:
         v = params["attestation_field"]
         if not isinstance(v, str) or not v.strip():
@@ -512,25 +524,50 @@ def _evaluate(store, actor, revision_id, batch, rule, params, *,
         matrix = params.get("required_matrix") or ""
         if not isinstance(matrix, str):
             matrix = str(matrix)  # legacy corrupt params: unmatched, not a crash
+        # PR-58: a rule that names a rung requires every artefact it relies on to
+        # have reached it; the level it saw comes back in `actual`.
+        minimum_level = params.get("min_evidence_level") or None
         best = None
+        below_level = None
         for ev in store.q("SELECT id FROM evidence_files WHERE "
                           "batch_revision_id=? ORDER BY created_at, id", (revision_id,)):
             mt = evidence.mandatory_evidence_test(store, actor, ev["id"],
-                                                  required_matrix=matrix)
+                                                  required_matrix=matrix,
+                                                  minimum_level=minimum_level)
             if mt["satisfied"]:
                 return {**base, "outcome": "satisfied", "source": "evidence_files",
-                        "actual": {"evidence_id": ev["id"], "matrix": matrix},
+                        "actual": {"evidence_id": ev["id"], "matrix": matrix,
+                                   "evidence_level": (mt.get("evidence_level") or {}).get("level"),
+                                   "required_level": (mt.get("evidence_level") or {}).get("required_level")},
                         "rationale": "Cleared evidence with an in-scope official "
                                      "reference was verified."}
             codes = [b["code"] for b in mt["blockers"]]
+            if "EVIDENCE_BELOW_REQUIRED_LEVEL" in codes:
+                blocker = [b for b in mt["blockers"]
+                           if b["code"] == "EVIDENCE_BELOW_REQUIRED_LEVEL"][0]
+                below_level = below_level or blocker
+                codes = [code for code in codes
+                         if code != "EVIDENCE_BELOW_REQUIRED_LEVEL"]
             if "LAB_SCOPE_NOT_ESTABLISHED" in codes:
                 best = "failed"
             elif best is None:
                 best = "unknown"
-        if best is None:
+        if best is None and below_level is None:
             return {**base, "outcome": "unknown", "source": "evidence_files",
                     "actual": None, "rationale": "No evidence file is linked "
                                                   "to this revision."}
+        if best != "failed" and below_level is not None:
+            return {**base, "outcome": "failed", "source": "evidence_files",
+                    "actual": {"required_matrix": matrix,
+                               "required_level": below_level["required_level"],
+                               "evidence_level": below_level["evidence_level"],
+                               "missing_rungs": below_level["missing_rungs"]},
+                    "rationale": ("The evidence on this case has not reached the "
+                                  f"level this rule requires "
+                                  f"({below_level['required_level']}); it is at "
+                                  f"{below_level['evidence_level']}. "
+                                  f"{below_level['next_action']} would establish "
+                                  "the next rung.")}
         return {**base, "outcome": best, "source": "evidence_files",
                 "actual": {"required_matrix": matrix},
                 "rationale": ("A verified certificate is out of scope for the "
