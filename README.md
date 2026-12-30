@@ -269,7 +269,7 @@ will not submit until the operator has reviewed which groups will be alerted
 ([docs/pr-32.md](docs/pr-32.md), ADR 42).
 
 ```bash
-python3 -m unittest discover -s tests -v          # 1220 automated tests
+python3 -m unittest discover -s tests -v          # 1802 automated tests
 python3 -m app.accessibility report               # 196/196 checks over 7 pages, RESULT PASS
 python3 -m app.operations status                  # 10 dependency checks + reliance
 BATCH_PASSPORT_DEV_MODE=1 python3 -m app          # core paths, including /app/operations and /app/field
@@ -357,6 +357,536 @@ than `0` where nothing was measured, because a count is not a rate
 python3 -m app.field a21         # the acceptance replayed as fifteen named checks
 python3 -m app.field locales     # per-locale completeness of the screen
 python3 -m app.field channels    # issuer, reference, version, date, staleness
+```
+
+## Implementation — PR 47: the release meeting, one summary and both organisations
+
+[docs/pr-47.md](docs/pr-47.md) covers PRD **§30–31**: the release acceptance record
+— the artefact the five gates exist to feed, and the last thing between "G1–G5 can
+be signed" and "a release can be accepted". It is not prose. **A test pass is three
+artefacts that agree** — the visible result, the persisted events and an independent
+export, three different records, approved by somebody other than the person who ran
+it — because §29 says a screenshot alone is insufficient test evidence. **A failed
+test is never edited away**: a retest is a new row pointing at the failed one, so an
+incomplete or failed run stays visible (§31). **A waiver is a row with a class**, and
+the class belongs to the test, not to the request: false authority, lost stop
+information, exposed protected records and unrecoverable evidence cannot be waived
+into production, and the refusal quotes the PRD's sentence. A waivable failure still
+needs a compensating control, an owner who holds the role and an expiry, and it must
+appear in the summary as a known limitation with an owner and a review date — a
+waiver missing from the summary is a hidden limitation.
+
+The nine §31 fields are each checked: a build identifier that is not just the
+release, an **active** policy version, `IN-MH` and nothing else, the buyer's decision
+officer **and** the contractor's signatory as two people in two organisations, the
+gate signatures and test rows as the artefacts, a fallback plan and a future review
+date. The record refuses — in the PRD's order — while a gate is unsigned or stale, a
+test is unrecorded, a Severity 0 test failed, a failure is unwaived or a waiver
+expired, A14–A21 predate the last release trigger, or the matrix is incomplete. And
+§30's traceability table is computed rather than remembered: 40 requirement rows, 19
+acceptance tests, and the two research rows (A12, A13) marked as their own releases,
+never as pilot evidence. Both organisations receive the *same* summary — rendered
+from the record, byte-identical by test (ADR 61).
+
+```bash
+python3 -m app.release_acceptance pr47                    # refuse, run, waive, retest, sign
+python3 -m app.release_acceptance state --release REL-…
+python3 -m app.release_acceptance trace --release REL-…
+python3 -m app.release_acceptance summary --release REL-…
+```
+
+## Implementation — PR 49: layer 3, an inbox for information rather than instruction
+
+[docs/pr-49.md](docs/pr-49.md) covers PRD **§28**: the reviewed aggregate advisory
+inbox — the second research layer, and the one that receives somebody else's work
+instead of producing its own. R3-01 admits only a **reviewed aggregate advisory from
+an authorised source**: eleven fields, a registered agreement, an approved reference,
+and four refusals (`SENDER_NOT_AUTHORISED`, `ADVISORY_INCOMPLETE`,
+`ADVISORY_NOT_REVIEWED`, `REFERENCE_NOT_APPROVED`). A **duplicate is replayed exactly
+once** and routes nothing; a **correction supersedes** its predecessor and reaches
+every earlier recipient; a **withdrawal is preserved with its linkage** and notifies
+them. Both timestamps are kept — `issued_at`, `available_at`, `received_at` — because a
+lead time computed from the wrong one is the failure A13 exists to catch.
+
+R3-02 routes to the utility's **roster** duty contact and keeps the four steps apart:
+dispatch, delivery, acknowledgement, resolution. Delivery is not an acknowledgement,
+and a resolution without one is refused — §28's *"no unattended alert is counted as
+handled"* is a refusal here, not a statistic. A link needs a reviewer's **documented
+basis** and a separate sharing determination; a basis of "same site, same hour,
+probably" is refused, and the schema has **no column that says a project is
+responsible** (`responsible_project: None`, `responsibility_assigned: false`). R3-03
+computes lead time from the timestamp available to the **recipient** — the issued time
+is refused (`LEAD_TIME_FROM_ISSUANCE`) — and reports negative lead times with
+`hidden: false`, unmatched episodes in their own columns, actionability over completed
+reviews only, workload in staff minutes including on-call, and unattended alerts in a
+column of their own.
+
+The feed answers with §28's own sentence — **"Monitoring information unavailable."** —
+whenever there is no current advisory or it is stale, and every answer carries
+`affects_current_status: false`, `satisfies_passport_check: false` and
+`can_remove_holds: false`. A holds snapshot before and after every feed state is
+identical. Promotion is its own packet (ownership, named backups, duplicate policy,
+duty hours, a direct fallback, a comparison window, a capped review burden), and layer
+3 starts `DISABLED` beside layer 2 and switches independently (ADR 63).
+
+A13 is replayed as **30 named checks**: a late advisory, then a duplicate, then a
+correction, then a withdrawal, plus one advisory nobody links — one active version,
+preserved correction, updated recipients, no false source claim, and one episode whose
+lead time is **−8.0 hours**, reported as measured.
+
+```bash
+python3 -m app.advisory_inbox pr49                     # A13, refusals and all
+python3 -m app.advisory_inbox layers                   # layer 3 beside layer 2
+python3 -m app.advisory_inbox notices --site SITE-2
+python3 -m app.advisory_inbox episodes --site SITE-2   # R3-03's report
+python3 -m app.advisory_inbox feed --site SITE-2       # and three false flags
+```
+
+## Implementation — PR 50: the §29 acceptance suite, executed rather than described
+
+[docs/pr-50.md](docs/pr-50.md) covers PRD **§29**: the pilot's acceptance suite.
+PR-47 built the *register* — `release_acceptance.record_test` refuses a pass without
+three different artefact records and an approver who is not the performer. PR-50
+produces the evidence: `python3 -m app.acceptance_suite run` executes **A01–A07** on the
+B-047 fixture plus a second isolated organisation (`ORG-SECOND-DEMO`, its own
+preparer, its own records officer, its own project and batch) in a clean store per path,
+and keeps three artefacts per path — the rendered `/app/status` result, the
+`audit_events` slice compared to the expected events **in relative order**, and an
+independent `FULL` export verified offline with its per-dimension verdict. A path passes
+only when all three agree *and* every negative probe was refused with the code it was
+expected to be refused with; a dissent is recorded as `INCOMPLETE` with the dissenting
+artefact named, and an accepted negative is a `FAIL`. §29's required automation is split
+into the two tiers the PRD names — `SCHEMA`, `POLICY`, `UNIT_CONVERSION`,
+`CLOCK_BOUNDARY`, `AUTHORISATION` on every change; `CONTENTION` (two threads racing to
+seal, one submission), `REPLAY`, `FILE_INTEGRITY` (one changed byte fails the package)
+and `EXPORT` against the release candidate. The compatibility-fixture position is
+**reported per supported manifest version, gaps and all**, rather than asserted, and a
+run without automation is `INCOMPLETE` rather than a pass. `record_with_gate` hands the
+three refs to the PR-47 register without waiving its rules.
+
+```bash
+python3 -m app.acceptance_suite run                    # seven paths + both tiers
+python3 -m app.acceptance_suite run --paths A01,A02 --json
+python3 -m app.acceptance_suite run --tier RELEASE_CANDIDATE
+python3 -m app.acceptance_suite report --run RUN-...
+```
+
+## Implementation — PR 51: the §30 release and recovery rehearsal
+
+[docs/pr-51.md](docs/pr-51.md) covers PRD **§30**: the release and recovery tests.
+`python3 -m app.release_rehearsal run` executes **A08–A13** in a clean store per test
+and keeps §29's three artefacts for each — the visible result, the persisted events and
+an independent `FULL` export verified offline against a trust policy assembled from the
+package's own signer and time-source keys, with the journal head as the witnessed
+checkpoint. **A08** proves the verifier distinguishes four answers rather than four
+failures: a removed object is `INCOMPLETE`/`MISSING_REQUIRED_FILE`, an altered byte is
+`FAILED_INTEGRITY`/`DIGEST_MISMATCH`, an emptied timestamp chain or a trust source
+without the signer is `INDETERMINATE_TRUST`, and an older snapshot is `HISTORICAL_ONLY`
+with `freshness: historical` — a case that fails if the intact prefix reports itself
+fresh. The index is repaired in the tampered copies, because otherwise the digest fails
+first and masks the case under test. **A09** releases one of two holds with a documented
+basis and shows the other still binding through a deletion request and a payer
+termination (both `RETAINED`), retrieval still succeeding, and a `REDACTED` derivative
+that carries `[WITHHELD]`, no contact value found in the full package, and
+`HIDDEN_METADATA` among its omissions. **A10** restores an isolated copy with the
+committed stop deleted (`BLOCKED`/`COMMITTED_STOP_MISSING`, `reopen` refused with
+`RECOVERY_NOT_RECONCILED`), compares a second copy that is behind the receipts (which
+reconciles *inside* the documented five-minute loss window — the comparison and its gap
+are the requirement, not a block), and closes a load window with a qualified verdict and
+documented targets. **A11** reads the rendered pages (196/196 structural checks over 7
+pages, 200% zoom hiding no decision text), asserts the keyboard path to `Report a stop`
+and a staffed, attested duty number, then interrupts `current_status`: two groups alerted,
+reliance blocked, a refusal of `503 DEPENDENCY_UNAVAILABLE` naming the check, the incident
+and `CONTACT_THE_STAFFED_GROUP`, reads still available, and closure only after two
+call-back references. **A12/A13** run the product's own research replays and add what a
+replay cannot assert about itself — authority counts unchanged, `can_issue_authorization`
+false everywhere, a disabled layer refusing with `LAYER_DISABLED`, and a −8.0 hour lead
+time displayed rather than hidden; `record_rehearsal` records them as `NOT_APPLIED`
+because §30 makes them gates for their own research releases, not pilot claims. Eight
+negatives that span releases are executed with the severity the policy applies —
+daylight-saving ambiguity, adjacent intervals, a revoked invitation, an uncertain clock,
+a download that rechecks entitlement, a provider retry after closure, a verifier that
+stops before the retention horizon, and a waiver that cannot lower a severity-0 class or
+cover another test. The retry negative **found a defect**: `exit_delivery.record_acceptance`
+recomputed the delivery status without checking `deactivated_at`, so a repeated provider
+call reopened a closed account and claimed a second receipt; it now keeps the account
+closed, preserves the original receipt and appends no duplicate event, pinned by
+`tests/test_pr28_exit.py`. Failing tests are mapped to their PR-47 failure class and the
+severity policy yields `HOLD` (severity 0, not waivable), `EXPAND_AFTER_FIXES`
+(severity 1) or `READY`; the ADR-01…06 decision log is printed with each default and its
+reopen trigger, and `release_block` reads the final acceptance record and traceability
+table from the register rather than writing its own.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1861 automated tests
+python3 -m app.release_rehearsal run               # A08–A13 + 8 negatives
+python3 -m app.release_rehearsal run --tests A08,A09 --json
+python3 -m app.release_rehearsal run --release REL-… --record --approver PER-…
+python3 -m app.release_rehearsal report            # read the last run back
+```
+
+## Implementation — PR 52: §31 — who signs off, and what remains open
+
+[docs/pr-52.md](docs/pr-52.md) covers PRD **§31**: the decision owners, their artefacts
+and the defaults that hold until they sign. `python3 -m app.pilot_signoff report` prints
+§31's six-row table as data — the artefacts each owner needs, the default in the PRD's
+own words, the requirement rows a decision there affects and the nine capabilities it
+withholds — with the readiness of each row computed from the product rather than from a
+signature. Twenty probes across the six rows read the delegation roster, the discovery
+record and the contact chain (EHS); retention schedules, field classification and the
+exit plan (records and counsel); verified legal entities, field responsibilities and the
+G5 economic basis (the sponsor); the recovery drill, a supported verifier, a passing
+acceptance run and open findings (engineering); staffed windows, attested escalation
+contacts, current fallbacks and the accessibility audit (operations); registered studies,
+promotion packets and both layers still disabled (research). On the seeded fixture five
+blocking defaults are in force and fifteen of twenty probes are present: the operations
+row is the one place the product already meets its owner, and the report says so instead
+of rounding it up. A probe the caller may not read becomes an absent finding, not an
+exception.
+
+`record_decision` requires §31's six fields — accountable owner with the role they hold,
+evidence references, effective date, affected requirements and the test that will change
+it — validates the requirements against §30's 47-row matrix and the change test against
+this repository's 21 acceptance tests, and refuses a future effective date, because a plan
+does not lift a default. Decisions are superseded rather than edited, a withdrawal returns
+the area to its default, and a decision recorded over absent artefacts is stored as
+`DECISION_LIVE_EVIDENCE_MISSING` with the default still in force. `record_baseline_update`
+takes §31's five triggers — role, reporting route, policy, retention obligation, external
+dependency — and computes the areas that must re-sign and the tests that will be re-run
+from the §32 replay matrix and §30's acceptance table; a signed area the update touches
+reads `RE_SIGNATURE_REQUIRED`, and an approval against the older baseline stops being
+current. `record_approval` names only capabilities whose owner has signed over present
+evidence: with none named it refuses with the open areas, their defaults and their missing
+evidence; a two-party project needs a partner-side approver, and a unilateral one is
+recorded with `independent_adoption: false` and §31's sentence as its claim. 64 tests in
+`tests/test_pr52_signoff.py` execute the register, its refusals, the re-signature rule and
+the command line; with the PR-47, PR-50, PR-51 and PR-41 suites it runs 253 tests in
+117.6 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1925 automated tests
+python3 -m app.pilot_signoff report                # the six owners, defaults, open items
+python3 -m app.pilot_signoff report --json
+python3 -m app.pilot_signoff decision --area OPERATIONS --owner PER-… \
+    --evidence ROSTER-2027 --effective-from 2026-12-01T00:00:00+00:00 \
+    --requirement PR-17 --changes-when A11 --decision "…"
+python3 -m app.pilot_signoff baseline --reason "…" --trigger role --requirement PR-17
+python3 -m app.pilot_signoff approve --release REL-… --approver PER-…
+```
+
+## Implementation — PR 53: §31 on the wire — the pilot register as a product surface
+
+[docs/pr-53.md](docs/pr-53.md) carries PR-52's register onto the documented API, because
+§31 is a meeting: owners sign, somebody minutes the decisions, both organisations read
+what is open. Twelve routes cover the state, one owner's row, the nine capabilities, the
+local decisions and their withdrawal, the baseline versions and the update that puts an
+area back to sign-off, the approvals and the ADR-01…06 log. Project-scoped reads require
+access to that project and conceal one the caller cannot see (`404 NOT_FOUND`); the
+register's own history asks for the org-level `search` action. The signature now has its
+own action: `pilot_signoff` is held by the six owners' roles — `org_admin`,
+`utility_decision_officer`, `records_officer`, `contractor_signatory` — and sits in
+`SENSITIVE_ACTIONS`, so a decision that lifts a default always needs an MFA-verified
+session. That fixed PR-52's gate in both directions: a records officer can now record
+their own row, and a preparer still cannot sign at all. The owner and the recorder remain
+separate fields, so a records officer may minute the EHS row and the record still says
+whose decision it was. Every refusal travels intact — `409 PILOT_NOT_APPROVED` with the
+open areas, their defaults and missing evidence; `422` for an unknown area, capability,
+trigger or requirement, a missing field, or `limit=lots`; `403 OUT_OF_SCOPE` for a
+preparer and `403 MFA_REQUIRED` for an unverified session. The `/health` release marker
+moves `pr-49` → `pr-53`, and the twenty-five assertions across the existing HTTP modules
+were updated in the same commit — a marker, not a behaviour. 26 tests in
+`tests/test_http_pr53.py` drive a real `ThreadingHTTPServer`; with `test_pr52_signoff`,
+`test_http_pr49` and `test_pr31_access` they run 168 tests in 67.2 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1953 automated tests
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/projects/$PID/pilot
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/projects/$PID/pilot/areas/EHS
+curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
+curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
+     $BASE/v1/pilot/decisions
+```
+
+## Implementation — PR 54: the register on a page, signed by its owner, gating the display
+
+[docs/pr-54.md](docs/pr-54.md) closes the three limits PR-52 and PR-53 named for
+themselves. **The page**: `/app/pilot` is a core path — in `ui.PAGES`, in `ui.CORE_PATHS`,
+inside §29's accessibility audit — rendering §31's six owners, their artefacts, the default
+that holds while they are unsigned, the baseline version and ADR-01…06 with its reopen
+triggers, from the register's own data so it cannot drift from the API. It exposes no case
+data and carries one real control: a labelled project field and a button that reads
+`GET /v1/projects/{id}/pilot` with the demo session into a `role="status"` region. The
+audit now reports **8 pages and 224 checks, all passing** (was 7 and 196). **The
+signature**: a local decision is signed by its accountable owner — `record_decision`
+refuses a decision minuted on somebody else's behalf with `422 NOT_THE_OWNER`, naming both
+people, and the CLI gained `--person` so it signs as the owner it names. Withdrawal stays a
+stop rather than a signature, and remains audited. **The display gate**:
+`pilot_signoff.display_gate` reads the EHS row and returns `CURRENT_DECISION` or
+`HISTORICAL_REPLAY_ONLY`; `status.compute_status` now carries `display_mode`,
+`presented_as` and a `current_decision_display` block, `list_statuses` carries the mode per
+case, and snapshots record the mode they were taken under. On the seeded fixture the answer
+is the historical replay; signing the EHS row over present evidence switches it to a
+current decision, and a withdrawal or a baseline update returns it. The status *meaning* is
+untouched — the gate adds facts rather than rewriting what the authority tests assert. 23
+tests in `tests/test_pr54_register.py`; with the PR-47, PR-50, PR-51, PR-52, PR-53 and
+status/accessibility suites, 279 tests in 139.2 s.
+
+```bash
+python3 -m unittest discover -s tests -v           # 1978 automated tests
+python3 -m app.pilot_signoff report                # the register, as before
+python3 -m app.pilot_signoff decision --area EHS --person PER-FARAH-DEMO \
+    --owner PER-FARAH-DEMO --owner-role org_admin --evidence INSTRUMENTS-2027 \
+    --effective-from 2026-12-01T00:00:00+00:00 --requirement PR-33 \
+    --changes-when A14 --decision "…"
+curl -s $BASE/v1/batches/$BATCH/status | jq .display_mode
+```
+
+## Implementation — PR 48: layer 2, an advisory that abstains and cannot move a status
+
+[docs/pr-48.md](docs/pr-48.md) covers PRD **§26–27**: the bounded planning-study
+advisory — the first research layer, and the first thing in this repository that is
+allowed to be *useful* rather than authoritative. R2-01 installs a licensed,
+expert-approved, **non-biological** reference with its scope, assumptions,
+limitations, reviewer, cost and source rights; **a licence for the export is not a
+licence for the derived use**, and a target shaped like a safety probability is
+refused in the PRD's own words. R2-02 compares the approximation against both the
+reference and a transparent baseline, on scenario families partitioned whole with
+later periods held out: a family in two partitions invalidates the comparison rather
+than being reported with a warning, and a missed tolerance is **recorded** as `HOLD`
+because a measured failure belongs in the quality report. R2-03 computes the interval
+as split-conformal arithmetic — `ceil((n + 1) × level)`; at `n = 99`, `0.9` that is
+rank 90, and §27's worked example comes out `[5.0, 11.0]` — and when the rank exceeds
+`n` it withholds the interval instead of clamping it, because the honest statement is
+"this calibration cannot support that level", not "uncertainty is zero".
+
+R2-04 is one disposition per advisory and **abstention as a first-class outcome**:
+`ELIGIBLE_FOR_REVIEW`, `HOLD`, `REFER_FOR_TREATMENT_AND_RETEST`, `ABSTAIN`. Reasons
+outrank everything, a covering hold outranks the advisory (`RULE_OR_HOLD_PRECEDENCE`),
+and a deadline inside the interval produces §27's sentence — *request a reviewer
+estimate* — rather than a number with a caveat underneath it. When it abstains its
+`interval` is `None`, never widened and never zero. `can_issue_authorization` is
+false in every record the module writes, and `next_task` is always something a person
+does.
+
+A12 is replayed as **33 named checks**: a new site, a new revision of an old site, a
+stale calibration, missing evidence and a deadline inside the interval each abstain
+with their own reason, while an authority-table row count before and after a
+supported advisory, four abstentions, a hold, a referral and two disagreements is
+**identical** — and `app/planning_study.py` imports no module that can write a status,
+which a test parses its import list to keep true. Both layers start `DISABLED` and
+switch independently; promotion needs a twelve-field packet, an independent reviewer
+and a passing evaluation, and runs `SHADOW` until field validation earns a
+`LIMITED_DISPLAY`. A reviewer's disagreement keeps both views and is never training
+truth; a **confirmed** rule violation disables the display until independent review
+(ADR 62).
+
+```bash
+python3 -m app.planning_study pr48                      # A12, refusals and all
+python3 -m app.planning_study layers                    # both layers, and why they are off
+python3 -m app.planning_study advisories --batch BAT-…
+python3 -m app.planning_study bound --cases 30          # 0.095, never zero
+```
+
+## Implementation — PR 46: G5 next project, what was delivered and what was earned
+
+[docs/pr-46.md](docs/pr-46.md) covers the PRD's **G5, next project** row — the
+last of the five gates. G1–G4 attested a project's work; G5 attests its **terms**,
+so its four items are observed rather than summarised. **Exact case counts by
+participation mode** are whole numbers that reconcile with the cases and sum to
+them, with an uploaded receiver letter named `counted: false` (A21). **Measured
+burden** is minutes per organisation per case, waiting recorded *beside* the effort
+and out of it, abstentions kept in the denominator, and a declared baseline that is
+missed **failing** the item with the hurdle named — a burden that was estimated is
+not a measurement. **Price realised** charges only jointly signed cases under a
+versioned term, reports `null` rather than `0.00` where nothing was counted, and
+checks that the price was agreed *before* the first counted case was sealed: a
+price negotiated against a result is not one that was realised. **The next
+project's policy approval** requires an active policy approved by somebody other
+than its author, a named receiver mode, A14–A21 carried into the next release, and
+an inheritance check that is temporal rather than empty — nothing on the next
+project predates it, nothing is shared with the one being closed, so structure and
+fixture logic travel and no prior site's discharge permission does (ADR 60).
+
+G5 follows G4's rule on `NOTHING_TO_CHECK`: a project with no case has no delivery
+to measure, and the record says so instead of printing a zero. A failing claim
+refuses the signature with `G5_EVIDENCE_INCOMPLETE` naming the items and both
+owners (`POST /v1/projects/{id}/next-project/terms`, `POST …/burden`,
+`POST …/next-project`, `GET …/next-project/g5`).
+
+```bash
+python3 -m app.next_project pr46               # observe, refuse, agree, measure, sign
+python3 -m app.next_project snapshot --project PRJ-…
+python3 -m app.next_project g5 --project PRJ-…
+```
+
+## Implementation — PR 45: G4 shadow observation, what the arrangements showed
+
+[docs/pr-45.md](docs/pr-45.md) covers the PRD's **G4, shadow observation** row.
+Every earlier gate looked at a case; G4 looks at the system the case is processed
+by, so its seven items are **observed** rather than looked up: **A20**'s separated
+incident clocks (no shared clock, no overdue incident, no undetermined incident
+read as "no duty", retention declared), **A21**'s offline receipt (every locale
+rendering, no English fallback, permissions withdrawn offline, the duty contact
+found at an unstaffed hour), the **contact drill** (attestation inside 180 days,
+performer and approver named, staffed or backed up), the **notification clocks in
+force**, **language comprehension** of the whole screen, the **availability
+fallback** behind each dependency (declared, drilled, passed, not lapsed), and the
+**unresolved issues register** — the open follow-up windows, operations incidents
+and reliability defects, each with the owner who can close it, the step that does,
+and whether it is past its review point. The register is checked against its
+sources, not against itself.
+
+G4 follows **G2's** rule rather than G3's: an item that examined nothing is named
+in `nothing_checked` and does **not** block — an incident clock cannot be watched
+running in a month with no incident, and a gate that could not be signed without an
+incident would teach an organisation to raise one (ADR 59). What blocks is an
+arrangement the observation watched **fail**: `G4_EVIDENCE_INCOMPLETE` names the
+items and the two owners. Recording is a measurement, not a permission
+(`never_grants_permission`), and it cannot be taken during an outage: the grant
+consults `operations.reliance_block`, so an observation while a blocking dependency
+is down is refused with `503 DEPENDENCY_UNAVAILABLE` (`POST
+/v1/projects/{id}/shadow-observation`, `GET …/shadow-observation/g4`).
+
+```bash
+python3 -m app.shadow_observation pr45         # observe, refuse, repair, sign
+python3 -m app.shadow_observation snapshot --project PRJ-…
+python3 -m app.shadow_observation g4 --project PRJ-…
+```
+
+## Implementation — PR 44: G3 signed history, what the archive showed
+
+[docs/pr-44.md](docs/pr-44.md) covers the PRD's **G3, signed history** row, built
+by *examining this case* rather than by naming four items. **A19** reads the PR-38
+section 63 inventory: every artefact as its own object, an external artefact whose
+issuer is not its recorder, verification by somebody other than the recorder, and
+an unverified artefact failing instead of passing quietly. **A verified native
+document** must be a real container — media type, certificate-chain digest,
+retained bytes — verified by an independent person (`VERIFIER_MUST_DIFFER`).
+
+The **deliberately incomplete package** is a negative control: the archive is
+built and verified (`VERIFIED_WITHIN_SCOPE`), one file is removed, and the
+verifier must come back `INCOMPLETE` naming it. The two outcomes must *differ* —
+a detector nobody has tripped is a hypothesis (ADR 58). **The proof history
+survives withdrawal** because a withdrawal is a new record, not an edit: the
+decision stays on file with `verification_status` `verified`, its reliance
+becomes `withdrawn`, the audit trail keeps both events, and an archive built
+afterwards still carries both and still verifies.
+
+An item that examined nothing **blocks** G3 (`G3_EVIDENCE_NOT_RUN`) — a records
+reviewer cannot attest an archive they never looked at, which is where G3 is
+stricter than G2. Recording is an archivist's act (the export grant), and the
+record never performs a withdrawal: withdrawing stays somebody else's choice
+(`POST /v1/projects/{id}/signed-history`, `GET …/signed-history/g3`).
+
+```bash
+python3 -m app.signed_history pr44            # examine, refuse, repair, sign
+python3 -m app.signed_history snapshot --project PRJ-…
+python3 -m app.signed_history g3 --project PRJ-…
+```
+
+## Implementation — PR 43: G2 core workflow, the executed result
+
+[docs/pr-43.md](docs/pr-43.md) covers the PRD's **G2, core workflow** row. Its
+eight items are not facts to look up — they are things that run — so all eight are
+executed against the case and the record carries what they found:
+**A14** instrument validity and scope, **A15** the three obligations per stream,
+**A16** grouping, units and every stored reporting window recomputed, **A17**
+custody and destination proof, **A18** scan, review and laboratory recognition.
+A verdict is `PASS`, `FAIL`, or `NOTHING_TO_CHECK` — and the third is not a pass:
+a case with no evidence files lists `a18_result` under `nothing_checked`, so a
+signature never implies a laboratory was examined
+(`POST /v1/projects/{id}/workflow`, `GET …/workflow/g2`).
+
+**Field mappings** declare source→canonical with a transform from a closed list
+and their **coverage is computed** — a required field with no source is
+`missing`, two sources for one field is `MAPPING_TARGET_DUPLICATE`. The
+**effective-date tests** run against real boundaries: printed validity inclusive
+at both ends, gone the day after, local midnight for the reporting day, half-open
+windows, and a determination or a cancellation recorded as *skipped with its
+reason* rather than asserted either way. The **reconciliation** compares two
+routes that can disagree — the consignment column summed by hand against the
+balance arithmetic — and reports the custody module's bucket split only as
+reported, not relied upon, because that identity holds by construction
+(ADR 57).
+
+G2 sets `requires_refs`: a signature on item names alone is
+`GATE_EVIDENCE_UNRESOLVED`, a failing record is `G2_EVIDENCE_INCOMPLETE` naming
+the items and the roles who own them, and a superseded record is
+`GATE_EVIDENCE_STALE` with the current one named.
+
+```bash
+python3 -m app.workflow pr43                       # the results, the refusal, the repair
+python3 -m app.workflow snapshot --project PRJ-…
+python3 -m app.workflow g2 --project PRJ-…
+python3 -m app.workflow reconcile --batch BAT-…
+```
+
+## Implementation — PR 42: G1 discovery, the record the gate is signed against
+
+[docs/pr-42.md](docs/pr-42.md) covers the PRD's **G1, discovery** row. G1 asked
+for six item names; a signature carrying the six strings proved nothing about
+which entity, which phase, which instrument or which route. The six facts are now
+a versioned record (`discovery_records`, `POST /v1/projects/{id}/discovery`) —
+holding entity, phase, basis, receiver mode and accepted route — superseded
+rather than edited, and **G1 cites it**: `evidence_items` carries one reference
+per item, `GET /v1/projects/{id}/discovery/g1` returns the refs to cite, and a
+signature on item names alone is refused (`GATE_EVIDENCE_UNRESOLVED`).
+
+The row's "**or**" is exclusive: instruments *and* an exemption is
+`BASIS_AMBIGUOUS`, neither is `BASIS_MISSING`, and the branch the "or" excludes
+is not counted as a gap. Instruments are resolved against `instruments`
+(`INSTRUMENT_NOT_CURRENT` for cancelled or superseded), the route against PR-34's
+seven routes and the official channels (`REPORTING_ROUTE_CHANNEL_UNSUITABLE` for a
+grievance mailbox, `REPORTING_ROUTE_STALE` when the reference has not been checked
+in a year). A gate citing a superseded record is `GATE_EVIDENCE_STALE` with the
+record that replaced it named; `release_state()` shows what every gate cited
+([docs/pr-42.md](docs/pr-42.md), ADR 56).
+
+```bash
+python3 -m app.discovery pr42                 # the record, the gate, the supersession
+python3 -m app.discovery snapshot --project PRJ-…
+python3 -m app.discovery g1 --project PRJ-…
+```
+
+## Implementation — PR 41: the minimum production decision record, and gate evidence by owner
+
+[docs/pr-41.md](docs/pr-41.md) covers PRD §32's two requirements after PR-40. A
+case now carries **one row per required decision** — site, network and receiver —
+with the legal entity, acting role, decision type, verified source, controlling
+clause, physical scope, reporting basis, effective time, current validity, open
+conditions, receiver evidence mode, status reason and next reviewer
+(`GET /v1/cases/{id}/decision-record`). Each row references the case's **current**
+proposal or a standing determination that actually applies (`PROPOSAL_NOT_CURRENT`,
+`STANDING_NOT_APPLICABLE`, `REFERENCE_REQUIRED`), and a row against an older
+proposal is returned as excluded rather than silently re-used.
+
+The PRD's own example is the test: a current site consent, a network agreement and
+a missing receiver row produce a summary that shows the two approvals **beside**
+the missing record and hands the next task to `destination_operator`
+(`VERIFY_RECEIVER_SCOPE`). Each obligation carries `satisfied_by` *and*
+`not_satisfied_by`, so re-recording the site consent leaves the summary exactly as
+withheld as it was — one mandatory row with unknown status means
+`EXTERNAL_SUMMARY_WITHHELD`, never a softened positive.
+
+**Gate evidence by owner**: G1–G5 each name the roles that may sign and the record
+they demand, as data. The accountable role signs or nobody does
+(`GATE_REVIEWER_NOT_ACCOUNTABLE`), a gate cannot pass on a partial or padded
+record (`GATE_EVIDENCE_INCOMPLETE`, `GATE_EVIDENCE_UNRECOGNISED`), one person
+cannot be two signatures (`SAME_PERSON_CANNOT_HOLD_TWO_ROLES`), a role signs once
+(`GATE_ROLE_ALREADY_SIGNED`), and G3's reviewer cannot be the person who sealed
+the case (`GATE_SIGNER_IS_RECORDER`). A release goes `READY_FOR_RELEASE` only when
+every gate has every required role and item; `RELEASE_CHANGE`, `NEW_STATE` and
+`MATERIALLY_DIFFERENT_RECEIVER` make the earlier evidence stale and put it back on
+`HOLD` with **A14–A21** listed by name and by the module that replays each.
+`structure_template()` / `POST /v1/projects/from-template` reuse structure, party
+roles, field mappings and fixture logic, and inherit **no** instrument,
+authorisation or decision row (`inherited_counts` all zero, a new case reporting
+three `UNKNOWN` rows) ([docs/pr-41.md](docs/pr-41.md), ADR 55).
+
+```bash
+python3 -m app.decision_record pr41     # the example, the gates, the re-run
+python3 -m app.decision_record gates --release REL-1
+python3 -m app.decision_record rerun    # A14–A21 and the three triggers
 ```
 
 ## §01 / §14 conformance: the withdrawal record and the supersession chain

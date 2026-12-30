@@ -34,6 +34,15 @@ from .http_pr30 import Pr30Handlers
 from .http_pr32 import Pr32Handlers
 from .http_pr39 import Pr39Handlers
 from .http_pr40 import Pr40Handlers
+from .http_decision_record import DecisionRecordHandlers
+from .http_next_project import NextProjectHandlers
+from .http_advisory_inbox import AdvisoryInboxHandlers
+from .http_planning_study import PlanningStudyHandlers
+from .http_pilot_signoff import PilotSignoffHandlers
+from .http_release_acceptance import ReleaseAcceptanceHandlers
+from .http_shadow_observation import ShadowObservationHandlers
+from .http_signed_history import SignedHistoryHandlers
+from .http_workflow import WorkflowHandlers
 from .errors import ApiError, concealed_not_found, validation
 from .util import canonical_json, correlation_id, new_id, now_iso, sha256_hex
 
@@ -47,7 +56,11 @@ def dev_mode_enabled() -> bool:
 class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              Pr09Handlers, Pr10Handlers, Pr24Handlers, Pr25Handlers,
              Pr29Handlers, Pr30Handlers, Pr32Handlers, Pr39Handlers,
-             Pr40Handlers):
+             Pr40Handlers, DecisionRecordHandlers, WorkflowHandlers,
+             SignedHistoryHandlers, ShadowObservationHandlers,
+             NextProjectHandlers, ReleaseAcceptanceHandlers,
+             PlanningStudyHandlers, AdvisoryInboxHandlers,
+             PilotSignoffHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -410,6 +423,168 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/field/bundles", self.issue_field_bundle)
         r("POST", "/v1/field/bundles/{bundle_id}/verify",
           self.verify_field_bundle)
+        # PR-41 (§32): the minimum production decision record — one row per
+        # required decision, the standing basis a row may lean on, and gate
+        # evidence recorded by the owner accountable for it.
+        r("GET", "/v1/cases/{batch_id}/decision-record",
+          self.case_decision_record)
+        r("POST", "/v1/cases/{batch_id}/decision-record/rows",
+          self.record_decision_row)
+        r("GET", "/v1/cases/{batch_id}/decision-summary",
+          self.case_decision_summary)
+        r("POST", "/v1/standing-determinations",
+          self.declare_standing_determination)
+        r("GET", "/v1/projects/{project_id}/standing-determinations",
+          self.list_standing_determinations)
+        r("GET", "/v1/release-gates", self.gate_definitions)
+        r("GET", "/v1/release-gates/rerun", self.rerun_matrix)
+        r("POST", "/v1/releases/{release_ref}/gates/{gate}/evidence",
+          self.record_gate_evidence)
+        r("GET", "/v1/releases/{release_ref}", self.release_state)
+        r("POST", "/v1/releases/{release_ref}/triggers",
+          self.record_release_trigger)
+        # PR-47 (§30–31): the release acceptance record — the tests behind it,
+        # the waivers that cover what failed, the traceability table, and the
+        # summary both organisations receive.
+        r("POST", "/v1/releases/{release_ref}/tests",
+          self.record_acceptance_test)
+        r("GET", "/v1/releases/{release_ref}/tests",
+          self.list_acceptance_tests)
+        r("GET", "/v1/releases/{release_ref}/acceptance/state",
+          self.acceptance_state)
+        r("POST", "/v1/releases/{release_ref}/acceptance",
+          self.record_acceptance)
+        r("GET", "/v1/releases/{release_ref}/acceptance",
+          self.acceptance_record)
+        r("GET", "/v1/releases/{release_ref}/acceptance/summary",
+          self.acceptance_summary)
+        # PR-48 (§26–27 / R2-01…R2-04): layer 2, the bounded planning-study
+        # advisory.  Both layers start disabled and are enabled independently.
+        r("GET", "/v1/research/layers", self.research_layers)
+        r("POST", "/v1/research/layers/{layer}/promote",
+          self.promote_research_layer)
+        r("POST", "/v1/research/layers/{layer}/disable",
+          self.disable_research_layer)
+        r("POST", "/v1/planning-studies", self.register_planning_study)
+        r("GET", "/v1/planning-studies", self.list_planning_studies)
+        r("POST", "/v1/planning-studies/{study_id}/evaluations",
+          self.record_surrogate_evaluation)
+        r("GET", "/v1/planning-studies/{study_id}/evaluations",
+          self.list_surrogate_evaluations)
+        r("POST", "/v1/planning-studies/{study_id}/calibrations",
+          self.record_calibration_set)
+        r("POST", "/v1/cases/{batch_id}/planning-advisory",
+          self.planning_advisory)
+        r("GET", "/v1/cases/{batch_id}/planning-advisories",
+          self.list_planning_advisories)
+        r("POST", "/v1/planning-advisories/{advisory_id}/referral",
+          self.record_advisory_referral)
+        r("POST", "/v1/planning-advisories/{advisory_id}/disagreement",
+          self.record_advisory_disagreement)
+        r("GET", "/v1/planning-advisories/bound", self.rare_event_bound)
+        # PR-49 (§28 / R3-01…R3-03): layer 3, the reviewed aggregate advisory
+        # inbox.  It routes information and measures its own usefulness; it never
+        # touches a status, a hold or a passport check.
+        r("GET", "/v1/advisory-inbox/layers", self.inbox_layers)
+        r("POST", "/v1/advisory-inbox/promote", self.promote_inbox)
+        r("POST", "/v1/advisory-inbox/disable", self.disable_inbox)
+        r("POST", "/v1/advisory-inbox/sources", self.register_advisory_source)
+        r("GET", "/v1/advisory-inbox/sources", self.list_advisory_sources)
+        r("POST", "/v1/advisory-inbox/sources/{source_id}/revoke",
+          self.revoke_advisory_source)
+        r("POST", "/v1/advisories", self.ingest_advisory)
+        r("GET", "/v1/advisories", self.list_advisories)
+        r("GET", "/v1/advisories/{notice_id}", self.get_advisory)
+        r("POST", "/v1/advisories/{notice_id}/withdraw", self.withdraw_advisory)
+        r("GET", "/v1/advisories/{notice_id}/delivery", self.advisory_delivery)
+        r("POST", "/v1/advisories/{notice_id}/route", self.route_advisory)
+        r("POST", "/v1/advisory-routes/{route_id}/deliver", self.deliver_route)
+        r("POST", "/v1/advisory-routes/{route_id}/acknowledge",
+          self.acknowledge_route)
+        r("POST", "/v1/advisory-routes/{route_id}/resolve", self.resolve_route)
+        r("POST", "/v1/advisory-routes/{route_id}/repeat", self.repeat_alert)
+        r("POST", "/v1/advisories/{notice_id}/links", self.link_advisory)
+        r("GET", "/v1/advisories/{notice_id}/related-cases", self.related_cases)
+        r("POST", "/v1/advisory-inbox/episodes", self.record_episode)
+        r("GET", "/v1/advisory-inbox/report", self.inbox_report)
+        r("GET", "/v1/advisory-inbox/feed", self.feed_state)
+        r("GET", "/v1/releases/{release_ref}/trace",
+          self.acceptance_traceability)
+        r("POST", "/v1/releases/{release_ref}/waivers",
+          self.grant_acceptance_waiver)
+        r("GET", "/v1/releases/{release_ref}/waivers",
+          self.list_acceptance_waivers)
+        r("POST", "/v1/releases/{release_ref}/waivers/{waiver_id}/withdraw",
+          self.withdraw_acceptance_waiver)
+        # PR-53 (§31): the pilot register — the six owners and their defaults,
+        # the local decisions, the baseline versions that put an area back to
+        # sign-off, and the approvals that name only what an owner has signed.
+        r("GET", "/v1/projects/{project_id}/pilot", self.pilot_state)
+        r("GET", "/v1/projects/{project_id}/pilot/areas/{area}",
+          self.pilot_area)
+        r("GET", "/v1/projects/{project_id}/pilot/capabilities",
+          self.pilot_capabilities)
+        r("GET", "/v1/projects/{project_id}/pilot/capabilities/{capability}",
+          self.pilot_capability)
+        r("GET", "/v1/projects/{project_id}/pilot/approvals",
+          self.list_pilot_approvals)
+        r("POST", "/v1/projects/{project_id}/pilot/approvals",
+          self.record_pilot_approval)
+        r("GET", "/v1/pilot/decisions", self.list_pilot_decisions)
+        r("POST", "/v1/pilot/decisions", self.record_pilot_decision)
+        r("POST", "/v1/pilot/decisions/{decision_id}/withdrawal",
+          self.withdraw_pilot_decision)
+        r("GET", "/v1/pilot/baselines", self.pilot_baselines)
+        r("POST", "/v1/pilot/baselines", self.record_pilot_baseline)
+        r("GET", "/v1/pilot/decision-log", self.pilot_decision_log)
+        r("POST", "/v1/projects/{project_id}/discovery", self.record_discovery)
+        r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
+        r("GET", "/v1/projects/{project_id}/discovery/g1",
+          self.discovery_g1_evidence)
+        r("POST", "/v1/projects/{project_id}/field-mappings",
+          self.record_field_mapping_set)
+        r("GET", "/v1/projects/{project_id}/field-mappings",
+          self.current_field_mapping_set)
+        r("POST", "/v1/projects/{project_id}/workflow/acceptances/{acceptance}",
+          self.run_acceptance)
+        r("POST", "/v1/projects/{project_id}/workflow/effective-date-tests",
+          self.run_effective_date_tests)
+        r("POST", "/v1/projects/{project_id}/reconciliation",
+          self.run_reconciliation)
+        r("POST", "/v1/projects/{project_id}/workflow",
+          self.record_core_workflow)
+        r("GET", "/v1/projects/{project_id}/workflow", self.workflow_snapshot)
+        r("GET", "/v1/projects/{project_id}/workflow/g2", self.workflow_g2_evidence)
+        r("POST", "/v1/projects/{project_id}/signed-history",
+          self.record_signed_history)
+        r("GET", "/v1/projects/{project_id}/signed-history",
+          self.signed_history_snapshot)
+        r("GET", "/v1/projects/{project_id}/signed-history/g3",
+          self.signed_history_g3_evidence)
+        # PR-45 (§32 / G4): the shadow observation — the incident clocks, the
+        # offline receipt, the contact drill, the notification clocks in force,
+        # language comprehension, tested fallbacks and the unresolved register.
+        r("POST", "/v1/projects/{project_id}/shadow-observation",
+          self.record_shadow_observation)
+        r("GET", "/v1/projects/{project_id}/shadow-observation",
+          self.shadow_observation_snapshot)
+        r("GET", "/v1/projects/{project_id}/shadow-observation/g4",
+          self.shadow_observation_g4_evidence)
+        # PR-46 (§32 / G5): the next project — exact case counts by participation
+        # mode, measured burden, price realised and the next project's policy.
+        r("POST", "/v1/projects/{project_id}/next-project/terms",
+          self.declare_next_project_terms)
+        r("POST", "/v1/projects/{project_id}/burden", self.record_burden)
+        r("GET", "/v1/projects/{project_id}/burden", self.list_burden)
+        r("POST", "/v1/projects/{project_id}/next-project",
+          self.record_next_project)
+        r("GET", "/v1/projects/{project_id}/next-project",
+          self.next_project_snapshot)
+        r("GET", "/v1/projects/{project_id}/next-project/g5",
+          self.next_project_g5_evidence)
+        r("GET", "/v1/projects/{project_id}/structure-template",
+          self.structure_template)
+        r("POST", "/v1/projects/from-template", self.create_from_template)
         # PR-32 operations (PRD 11 / §24): the dependency view, the staffed
         # roster, tested fallbacks and the alarm that blocks new reliance.
         r("GET", "/v1/operations/checks", self.operations_checks)
@@ -575,7 +750,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-40", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-53", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

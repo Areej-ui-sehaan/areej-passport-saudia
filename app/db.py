@@ -755,6 +755,17 @@ from .schema_pr37 import PR37_COLUMNS, PR37_SCHEMA
 from .schema_pr38 import (PR38_COLUMNS, PR38_SCHEMA, PR38_SIGNER_KEYS_REBUILD)
 from .schema_pr39 import PR39_COLUMNS, PR39_SCHEMA
 from .schema_pr40 import PR40_COLUMNS, PR40_SCHEMA
+from .schema_acceptance_suite import ACCEPTANCE_SUITE_SCHEMA
+from .schema_pilot_signoff import PILOT_SIGNOFF_SCHEMA
+from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
+from .schema_decision_record import DECISION_RECORD_SCHEMA
+from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
+from .schema_next_project import NEXT_PROJECT_SCHEMA
+from .schema_planning_study import PLANNING_STUDY_SCHEMA
+from .schema_release_acceptance import RELEASE_ACCEPTANCE_SCHEMA
+from .schema_shadow_observation import SHADOW_OBSERVATION_SCHEMA
+from .schema_signed_history import SIGNED_HISTORY_SCHEMA
+from .schema_workflow import WORKFLOW_SCHEMA
 from .schema_pr41 import PR41_COLUMNS
 
 SCHEMA += PR24_SCHEMA
@@ -764,6 +775,17 @@ SCHEMA += PR30_SCHEMA
 SCHEMA += PR32_SCHEMA
 SCHEMA += PR39_SCHEMA
 SCHEMA += PR40_SCHEMA
+SCHEMA += DECISION_RECORD_SCHEMA
+SCHEMA += DISCOVERY_SCHEMA
+SCHEMA += WORKFLOW_SCHEMA
+SCHEMA += SIGNED_HISTORY_SCHEMA
+SCHEMA += SHADOW_OBSERVATION_SCHEMA
+SCHEMA += NEXT_PROJECT_SCHEMA
+SCHEMA += RELEASE_ACCEPTANCE_SCHEMA
+SCHEMA += PLANNING_STUDY_SCHEMA
+SCHEMA += ADVISORY_INBOX_SCHEMA
+SCHEMA += ACCEPTANCE_SUITE_SCHEMA
+SCHEMA += PILOT_SIGNOFF_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
 SCHEMA += PR38_SCHEMA
@@ -812,6 +834,8 @@ class Store:
         for table, columns in PR40_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR41_COLUMNS.items():
+            self._ensure_columns(table, columns)
+        for table, columns in DISCOVERY_COLUMNS.items():
             self._ensure_columns(table, columns)
         for table, columns in PR33_COLUMNS.items():
             self._ensure_columns(table, columns)
