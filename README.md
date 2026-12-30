@@ -607,6 +607,37 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 60: the field question that can disprove the thesis
+
+[docs/pr-60.md](docs/pr-60.md) writes down §02's test instead of leaving it as a habit:
+*"ask the commissioning lead for the last three closed-loop flush records … a redacted link
+between the physical system, the identified route, the documented basis for using it, the
+party accepting custody and the final quantity. A team that can already reconstruct all
+three reliably in minutes may have little reason to buy."* `app/probe.py` records five
+links × three records and reports a finding — `NO_RECONSTRUCTION_DIFFICULTY`,
+`PARTIAL_RECONSTRUCTION`, `RECONSTRUCTION_FAILED` or `INCONCLUSIVE` — with
+`not_a_purchase_recommendation: true` on every response: it **measures retrieval and
+refuses to conclude about buying**. Four link states, because "we did not look" is not "it
+is not there"; a found link needs a reference (`LINK_NEEDS_A_REFERENCE`). **A link is a
+redacted pointer, never a document** — content/uploads/attachments are refused and no
+column could hold them. **The basis link is §02's trap**: a PR-59 lead is refused
+(`LEAD_CANNOT_FILL_THE_BASIS_LINK`), and an instrument the product holds is checked against
+the flush date, reported as `VALID_ON_DATE` / `NOT_VALID_ON_DATE` / `NOT_CHECKED` without
+editing the team's claim. **A rate is not a volume** (`600 KLD` refused, PR-35). **Fewer
+than three records is `INCONCLUSIVE` with the shortfall stated**, not a quiet pass on two.
+51 tests in `tests/test_pr60_probe.py`; the design decisions are in
+[ADR 69](docs/what-and-why/69-a-probe-measures-retrieval-not-demand.md), and `/health`
+moves to `pr-60`.
+
+```bash
+python3 -m app.probe open   --db pilot.db --basis "the last three closed-loop flush records" \
+    --selection-on 2026-12-20 --lead-ref "LEAD-CONTACT-1 (redacted)"
+python3 -m app.probe record --db pilot.db --probe PRB-… --label FL-1 --occurred-on 2026-11-02 \
+    --minutes 12 --system TANK-L2 --route ROUTE-A --basis-ref "CTO/NAVI/124" --party "PARTY-TTP" \
+    --quantity 12 --unit kL
+python3 -m app.probe report --db pilot.db --probe PRB-…
+```
+
 ## Implementation — PR 59: the public record is a lead, not proof
 
 [docs/pr-59.md](docs/pr-59.md) takes Delivery Plan §02 at its word: the MPCB committee
