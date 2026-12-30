@@ -678,7 +678,7 @@ def record_official_reference(store: Store, actor: Actor, *, requirement_kind,
                               reference, statutory_basis="", issuer_ref="",
                               issued_at=None, exceptions_text="",
                               document_digest="", evidence_id=None,
-                              batch_id=None) -> dict:
+                              batch_id=None, lead_id=None) -> dict:
     """Record a statutory record (or state plainly that the reference is only a
     contractual one).
 
@@ -686,7 +686,15 @@ def record_official_reference(store: Store, actor: Actor, *, requirement_kind,
     section, a rule, a prescribed form — and its issuer.  A contractual record is
     a contract or delegation reference and is stored as *not statutory* so the
     mandatory test can say which of the two it is looking at.
+
+    ``lead_id`` exists to refuse (PR-59): a published minute, a committee item or an
+    association's page is a discovery lead, and a lead is not a statutory record.  The
+    parameter is here so that the mistake is named in the product's own words instead of
+    being made silently with a citation string.
     """
+    if lead_id:
+        from . import leads as _leads
+        _leads.cite_for(store, actor, lead_id, purpose="official_reference")
     kind = str(requirement_kind or "").strip().lower()
     if kind not in ("statutory", "contractual"):
         raise validation("requirement_kind must be statutory or contractual.",

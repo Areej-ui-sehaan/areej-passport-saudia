@@ -760,6 +760,7 @@ from .schema_pilot_signoff import PILOT_SIGNOFF_SCHEMA
 from .schema_register import REGISTER_SCHEMA
 from .schema_handover import HANDOVER_SCHEMA
 from .schema_plan_change import PLAN_CHANGE_SCHEMA
+from .schema_leads import SCHEMA as LEADS_SCHEMA
 from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
 from .schema_discovery import DISCOVERY_COLUMNS, DISCOVERY_SCHEMA
@@ -792,6 +793,7 @@ SCHEMA += PILOT_SIGNOFF_SCHEMA
 SCHEMA += REGISTER_SCHEMA
 SCHEMA += HANDOVER_SCHEMA
 SCHEMA += PLAN_CHANGE_SCHEMA
+SCHEMA += LEADS_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA
 SCHEMA += PR38_SCHEMA
