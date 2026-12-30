@@ -607,6 +607,41 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 55: reading the customer's own commissioning register
+
+[docs/pr-55.md](docs/pr-55.md) closes the first half of Delivery Plan §01: the first
+customer should be able to *show an actual commissioning register*, and the product
+could produce one per case but could not start from one. `app/register.py` reads a
+sheet the customer already uses. **The file is evidence**: the digest of the bytes,
+the site label, the headers that could not be mapped and every cell exactly as sent
+are stored against the rows they became, and a refused row stays in the table with
+its reasons — an importer that silently drops a line is indistinguishable from one
+that never saw it. **Nothing is manufactured**: each row becomes a *draft* case
+through `cases.create_batch` + `cases.set_quantity`, so PR-05 identity, PR-06
+quantity capture and the audit journal apply as they do to a typed case, and no
+submission, signature, approval, closeout or snapshot is created. **A site label has
+to be proved** against the project name, the facility id or a bound asset id, so a
+file for another site is refused before a row is read and a row naming another site
+is a refused row. **Blanks are not values**: absent columns are named, `unknown` is a
+stored outcome, a blank outcome is refused with `OUTCOME_NOT_RECORDED`, and
+`declined` is mapped to `refused` visibly on the row. **The same bytes are one
+import** (content digest, with a caller's digest checked rather than trusted) and a
+dry run creates nothing. `GET /v1/projects/{id}/cases` is the other half: every case
+with §01's attributes, its provenance, and `unrecorded` — how many imported cases
+cannot answer phase, route, acceptor, evidence, date or outcome. The design decisions
+are in [ADR 64](docs/what-and-why/64-a-sheet-is-not-a-record.md). 53 tests in
+`tests/test_pr55_register.py`; the full suite is 2031 tests in 792 s, and `/health`
+moves to `pr-55` (PR-54 had left the marker stale at `pr-53`; the 26 test files that
+pin it are updated here, one of them to compare the source against the response
+instead of a literal so the next bump does not break it).
+
+```bash
+python3 -m app.register import --db pilot.db --file register.csv --site TTC-DC1
+python3 -m app.register import --db pilot.db --file register.csv --site TTC-DC1 --dry-run
+python3 -m app.register cases  --db pilot.db
+curl -s $BASE/v1/projects/$PROJECT/cases | jq '.unrecorded, .by_outcome'
+```
+
 ## Implementation — PR 54: the register on a page, signed by its owner, gating the display
 
 [docs/pr-54.md](docs/pr-54.md) closes the three limits PR-52 and PR-53 named for

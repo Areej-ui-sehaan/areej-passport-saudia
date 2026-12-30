@@ -39,6 +39,7 @@ from .http_next_project import NextProjectHandlers
 from .http_advisory_inbox import AdvisoryInboxHandlers
 from .http_planning_study import PlanningStudyHandlers
 from .http_pilot_signoff import PilotSignoffHandlers
+from .http_register import RegisterHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -60,7 +61,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              SignedHistoryHandlers, ShadowObservationHandlers,
              NextProjectHandlers, ReleaseAcceptanceHandlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
-             PilotSignoffHandlers):
+             PilotSignoffHandlers, RegisterHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -538,6 +539,15 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/pilot/baselines", self.record_pilot_baseline)
         r("GET", "/v1/pilot/decision-log", self.pilot_decision_log)
         r("POST", "/v1/projects/{project_id}/discovery", self.record_discovery)
+        # PR-55 (Delivery Plan §01): read the customer's own commissioning
+        # register, and list a project's cases with what it does not record.
+        r("POST", "/v1/projects/{project_id}/register/imports",
+          self.import_register)
+        r("GET", "/v1/projects/{project_id}/register/imports",
+          self.list_imports)
+        r("GET", "/v1/projects/{project_id}/register/imports/{import_id}",
+          self.get_import)
+        r("GET", "/v1/projects/{project_id}/cases", self.list_cases)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -750,7 +760,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-53", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-55", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

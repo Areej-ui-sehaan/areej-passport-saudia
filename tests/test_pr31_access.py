@@ -518,7 +518,13 @@ class TestServedSurfaceWiring(unittest.TestCase):
         self.assertIn("ui.PAGES", text)
         self.assertIn("ui.render_index()", text)
         self.assertIn("/v1/accessibility/audit", text)
-        self.assertIn('"release": "pr-53"', text)
+        # The marker in the source is the marker the server reports: asserting a
+        # literal here meant every PR that bumped it broke this test, which taught
+        # nothing about the wiring it exists to check.
+        from app.db import Store
+        router = http_api.Router(Store(":memory:"), False)
+        _, health = router.health(None, {}, {}, {})
+        self.assertIn(f'"release": "{health["release"]}"', text)
 
     def test_the_conformance_report_is_json_serialisable(self):
         import json
