@@ -50,6 +50,8 @@ ROLE_ACTIONS = {
                   "demand_study",
                   # PR-65 (§03): who gets the first call is the same commercial study.
                   "interview_record",
+                  # PR-66 (§03): rebuilding the smallest sale's trail is the same study.
+                  "smallest_sale",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",
@@ -86,7 +88,7 @@ ROLE_ACTIONS = {
                   "incident_manage", "data_protection_admin", "field_admin"},
     "project_admin": {"incident_manage", "field_admin",
                       "project_create", "party_update", "profile_create",
-                      "case_count", "demand_study", "interview_record",
+                      "case_count", "demand_study", "interview_record", "smallest_sale",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
                       "revision_seal", "declaration_record", "lineage_split",

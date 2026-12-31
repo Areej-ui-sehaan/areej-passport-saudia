@@ -49,6 +49,7 @@ from .http_parties import PartyHandlers
 from .http_counting import CountingHandlers
 from .http_demand import DemandHandlers
 from .http_interviews import InterviewHandlers
+from .http_smallest_sale import SmallestSaleHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -72,7 +73,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -652,6 +653,21 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.attest_closed_arrangement)
         r("GET", "/v1/demand/interview-registers/{register_id}/first-cohort",
           self.first_cohort)
+        # PR-66 (Delivery Plan §03): the smallest sale — one phase's trail rebuilt from the
+        # client's redacted copies, criteria agreed in advance, four deliverables, and an
+        # outside reviewer who reads revision, receiving party and quantity unaided.
+        r("GET", "/v1/smallest-sales", self.smallest_sales)
+        r("POST", "/v1/smallest-sales", self.open_smallest_sale)
+        r("GET", "/v1/smallest-sales/{phase_id}", self.smallest_sale)
+        r("POST", "/v1/smallest-sales/{phase_id}/criteria", self.record_sale_criterion)
+        r("POST", "/v1/smallest-sales/{phase_id}/criteria/{criterion_ref}/outcome",
+          self.record_criterion_outcome)
+        r("POST", "/v1/smallest-sales/{phase_id}/deliverables", self.record_sale_deliverable)
+        r("POST", "/v1/smallest-sales/{phase_id}/copies", self.record_client_copy)
+        r("GET", "/v1/smallest-sales/{phase_id}/trail", self.smallest_sale_trail)
+        r("POST", "/v1/smallest-sales/{phase_id}/conflict-closures", self.close_copy_conflict)
+        r("POST", "/v1/smallest-sales/{phase_id}/reviews", self.record_outside_review)
+        r("GET", "/v1/smallest-sales/{phase_id}/reviews", self.smallest_sale_reviews)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -864,7 +880,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-65", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-66", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

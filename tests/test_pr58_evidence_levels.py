@@ -584,7 +584,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-65"))
+        self.assertEqual((status, body["release"]), (200, "pr-66"))
 
     def test_the_scale_is_readable_over_http(self):
         status, body = self.call("GET", "/v1/evidence-levels/scale",
