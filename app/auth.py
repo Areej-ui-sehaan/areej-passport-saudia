@@ -45,6 +45,9 @@ ROLE_ACTIONS = {
                   # PR-63 (§03): counting a case as the agreed unit is a
                   # commercial act of the owning organisation, not a preparation.
                   "case_count", "search", "export_metadata",
+                  # PR-64 (§03): sizing demand from a survey and a prospect list is
+                  # the owning organisation's own commercial study.
+                  "demand_study",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",
@@ -81,7 +84,7 @@ ROLE_ACTIONS = {
                   "incident_manage", "data_protection_admin", "field_admin"},
     "project_admin": {"incident_manage", "field_admin",
                       "project_create", "party_update", "profile_create",
-                      "case_count",
+                      "case_count", "demand_study",
                       "profile_supersede", "instrument_record", "search",
                       "export_metadata", "batch_create", "batch_save",
                       "revision_seal", "declaration_record", "lineage_split",

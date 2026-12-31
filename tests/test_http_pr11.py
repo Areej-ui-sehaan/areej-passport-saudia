@@ -19,7 +19,7 @@ class TestPr11Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-63")
+        self.assertEqual(body["release"], "pr-64")
 
     def test_missing_jurisdiction_refused_over_http(self):
         officer = self.dev_token(MEERA, UTIL_ORG)

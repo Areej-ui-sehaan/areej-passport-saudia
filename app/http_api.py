@@ -47,6 +47,7 @@ from .http_leads import LeadHandlers
 from .http_probe import ProbeHandlers
 from .http_parties import PartyHandlers
 from .http_counting import CountingHandlers
+from .http_demand import DemandHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -70,7 +71,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers, CountingHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -614,6 +615,19 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/projects/{project_id}/case-counts", self.count_case)
         r("GET", "/v1/case-counts/{count_id}", self.get_count)
         r("POST", "/v1/case-counts/{count_id}/withdraw", self.withdraw_count)
+        # PR-64 (Delivery Plan §03): a survey is an intention, not a count — and a
+        # prospect list is arithmetic that names the source of every input.
+        r("GET", "/v1/demand/claims", self.demand_claims)
+        r("POST", "/v1/demand/claims", self.record_demand_claim)
+        r("GET", "/v1/demand/claims/{claim_id}", self.demand_claim)
+        r("POST", "/v1/demand/claims/{claim_id}/convert", self.convert_demand_claim)
+        r("GET", "/v1/demand/prospect-lists", self.prospect_lists)
+        r("POST", "/v1/demand/prospect-lists", self.create_prospect_list)
+        r("GET", "/v1/demand/prospect-lists/{list_id}", self.prospect_list)
+        r("POST", "/v1/demand/prospect-lists/{list_id}/inputs", self.record_prospect_input)
+        r("POST", "/v1/demand/prospect-lists/{list_id}/accounts",
+          self.record_prospect_account)
+        r("GET", "/v1/demand/prospect-lists/{list_id}/size", self.prospect_list_size)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -826,7 +840,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-63", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-64", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
