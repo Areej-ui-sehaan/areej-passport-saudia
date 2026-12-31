@@ -20,6 +20,7 @@ from . import (accessibility, actuals, auth, authority, cases, closeout, custody
                native_evidence, operations, policies, projects, retention, reviews,
                signing, status as statussvc, submissions, transport, ui,
                verify as verifiersvc)
+from . import RELEASE
 from .db import Store
 from .http_iter6 import Iter6Handlers
 from .http_pr05 import Pr05Handlers
@@ -892,7 +893,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-67", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": RELEASE, "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

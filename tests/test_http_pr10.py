@@ -26,7 +26,7 @@ class TestPr10Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-67")
+        self.assertEqual(body["release"], "pr-68")
 
     def test_import_cannot_self_clear_or_self_accept(self):
         preparer = self.dev_token(ASHA, EPC_ORG)

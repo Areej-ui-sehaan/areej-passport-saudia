@@ -518,13 +518,19 @@ class TestServedSurfaceWiring(unittest.TestCase):
         self.assertIn("ui.PAGES", text)
         self.assertIn("ui.render_index()", text)
         self.assertIn("/v1/accessibility/audit", text)
-        # The marker in the source is the marker the server reports: asserting a
+        # The marker the server reports is the marker the module holds: asserting a
         # literal here meant every PR that bumped it broke this test, which taught
-        # nothing about the wiring it exists to check.
+        # nothing about the wiring it exists to check.  PR-68 moved the marker into
+        # `app.RELEASE`, so the source check follows it there and the value check
+        # compares the served marker with the constant (the README's Current state
+        # block is held to the same constant by tests/test_pr68_readme.py).
+        from app import RELEASE
         from app.db import Store
+        self.assertIn("from . import RELEASE", text)
+        self.assertIn('"release": RELEASE', text)
         router = http_api.Router(Store(":memory:"), False)
         _, health = router.health(None, {}, {}, {})
-        self.assertIn(f'"release": "{health["release"]}"', text)
+        self.assertEqual(health["release"], RELEASE)
 
     def test_the_conformance_report_is_json_serialisable(self):
         import json

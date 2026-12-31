@@ -565,12 +565,15 @@ class HandoverOverHttp(Pr31HttpFixture):
         self.assertEqual((status_code, body["code"]), (404, "NOT_FOUND"))
 
     def test_the_release_marker_is_the_one_the_server_reports(self):
-        from app import http_api
+        # PR-68 moved the marker into `app.RELEASE`; the source check follows it
+        # and the value check compares the served marker with the constant.
+        from app import RELEASE, http_api
         with open(http_api.__file__, encoding="utf-8") as handle:
             text = handle.read()
+        self.assertIn('"release": RELEASE', text)
         router = http_api.Router(self.store, False)
         _, health = router.health(None, {}, {}, {})
-        self.assertIn(f'"release": "{health["release"]}"', text)
+        self.assertEqual(health["release"], RELEASE)
 
 
 if __name__ == "__main__":  # pragma: no cover
