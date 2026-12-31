@@ -50,6 +50,7 @@ from .http_counting import CountingHandlers
 from .http_demand import DemandHandlers
 from .http_interviews import InterviewHandlers
 from .http_smallest_sale import SmallestSaleHandlers
+from .http_offers import OfferHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -73,7 +74,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers, OfferHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -668,6 +669,17 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/smallest-sales/{phase_id}/conflict-closures", self.close_copy_conflict)
         r("POST", "/v1/smallest-sales/{phase_id}/reviews", self.record_outside_review)
         r("GET", "/v1/smallest-sales/{phase_id}/reviews", self.smallest_sale_reviews)
+        # PR-67 (Delivery Plan §03): an offer is built from the interview register and
+        # re-checked against it on every read — never on an excluded record, and never
+        # calling a single-party position two-party clearance.
+        r("GET", "/v1/demand/offers", self.offers)
+        r("POST", "/v1/demand/offers", self.open_offer)
+        r("GET", "/v1/demand/offers/{offer_id}", self.offer)
+        r("POST", "/v1/demand/offers/{offer_id}/parties", self.add_offer_party)
+        r("POST", "/v1/demand/offers/{offer_id}/parties/{interviewee_ref}/withdraw",
+          self.withdraw_offer_party)
+        r("POST", "/v1/demand/offers/{offer_id}/basis", self.amend_offer_basis)
+        r("POST", "/v1/demand/offers/{offer_id}/withdraw", self.withdraw_offer)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -880,7 +892,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-66", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-67", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):

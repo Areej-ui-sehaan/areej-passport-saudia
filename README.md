@@ -607,6 +607,36 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 67: the offer cannot outrun the record it stands on
+
+[docs/pr-67.md](docs/pr-67.md) carries PR-65's two interview-register boundaries — the **four
+named exclusions** and the **closed-arrangement fallback** — into the artefact where they usually
+dissolve: the offer. `app/offers.py`: an offer names its register, declares its basis
+(`TWO_PARTY_RECORD` / `CLOSED_ARRANGEMENT_SINGLE_PARTY`) and lists its parties, and the gates are
+evaluated on write **and re-evaluated on every read**, so a late change blocks the offer instead
+of grandfathering it. A party who is excluded for any of the four reasons is
+`OFFER_ON_AN_EXCLUDED_RECORD` (with the reason, its meaning and `what_would_change_it`, and
+`FIND_ANOTHER_BUYER` / `WITHDRAW_THE_OFFER`); a `BUYER` with no recorded motive is
+`OFFER_NEEDS_A_PURCHASE_MOTIVE` while an `ADVISOR` may support without one; a closed arrangement
+named on a two-party offer is `CLOSED_ARRANGEMENT_IS_NOT_TWO_PARTY_CLEARANCE`, with the unknown
+party in the payload. A single-party offer is allowed **if it says so**, and then every read
+carries `is_two_party_clearance: false`, `supports: ["an offer on a single-party position"]` and
+`does_not_support: [{what: "two-party clearance", because: "… has not been reached"}]`. The one
+amendment allowed **narrows** (`BASIS_AMENDMENT_NEEDS_A_BASIS`, audited with both bases kept);
+widening back is `BASIS_AMENDMENT_CANNOT_RESTORE_TWO_PARTY`. A blocked party stays on the file
+with its reason; withdrawal needs a basis and keeps the row. 41 tests in
+`tests/test_pr67_offers.py`; design decisions in
+[ADR 76](docs/what-and-why/76-the-offer-cannot-outrun-the-record.md); `/health` moves to `pr-67`.
+
+```bash
+python3 -m app.offers open  --db sale.db --register IVR-… --ref OFR-2027-01 \
+    --label "Smallest sale (fictional)" --scope "Six cases (fictional)" \
+    --basis TWO_PARTY_RECORD --basis-ref "Proposal sent (fictional)"
+python3 -m app.offers party --db sale.db --offer OFR-… --ref INT-01 --role BUYER \
+    --evidence "Interview 2026-12-20 (fictional)"
+python3 -m app.offers offer --db sale.db --offer OFR-…
+```
+
 ## Implementation — PR 66: the smallest sale, rebuilt from the client's copies
 
 [docs/pr-66.md](docs/pr-66.md) is §03's proof clause — *"Rebuild one phase's trail from the
