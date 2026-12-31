@@ -49,7 +49,7 @@ class TestExportOverHttp(Pr24HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-64")
+        self.assertEqual(body["release"], "pr-65")
 
     def test_export_bundle_and_verification_round_trip(self):
         package = self.build_export()

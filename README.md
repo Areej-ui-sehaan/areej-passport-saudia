@@ -607,6 +607,41 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 65: who gets the first call, and who not yet
+
+[docs/pr-65.md](docs/pr-65.md) turns §03's survey into a plan of work — *"Five interviews, each
+with evidence that the person has a real purchase motive … Leave out of the first cohort:
+direct dischargers, unknown or forbidden connections, workarounds that remove the discharge, and
+prospects who cannot produce auditable records"* — and is more interested in who is left off
+than in who is on it. `app/interviews.py`: a register carries its purpose and a target of five
+that is reported as a plan (`shortfall`, `target_is_a_quota: false`). Every person's position is
+**derived**, never typed: **FIRST CALL** needs a buying role, a held interview and a motive with
+its artefact — `EXISTING_SPEND`, `BUDGET_LINE`, `REQUESTED_PROPOSAL`, `NAMED_OBLIGATION` — where
+`MOTIVE_NEEDS_EVIDENCE` refuses a motive with nothing behind it and `INTEREST_IS_NOT_A_MOTIVE`
+refuses "they seemed positive" with `ASK_WHAT_IT_COSTS_THEM`; **NOT YET** states why
+(`INTERVIEW_NOT_YET_HELD`, `ROLE_IS_NOT_A_BUYING_ROLE`, `NO_PURCHASE_MOTIVE_RECORDED`); and
+**EXCLUDED** is one of §03's four named reasons with what it means and what would change it,
+understood as *a statement about the record, not about the prospect*. A closed arrangement is
+recorded with `known_party` / `unknown_party`, says `supports: ["a single-party position"]`, and
+carries the boundary in the schema itself (`CHECK (is_two_party_clearance = 0)`); attesting the
+missing half is refused on a route that only refuses —
+`CLOSED_ARRANGEMENT_IS_NOT_TWO_PARTY_CLEARANCE`. The cohort is ordered by interview date, not
+promise (`is_a_ranking: false`), and reports `decides: false`,
+`not_a_purchase_recommendation: true`, `nobody_here_has_bought_anything: true`. 55 tests in
+`tests/test_pr65_interviews.py`; design decisions in
+[ADR 74](docs/what-and-why/74-a-motive-is-a-cost-not-a-compliment.md); `/health` moves to
+`pr-65`.
+
+```bash
+python3 -m app.interviews register --db study.db --label "First cohort (fictional)" \
+    --purpose "Decide who gets the first call, and who not yet" --as-of 2026-12-27
+python3 -m app.interviews motive   --db study.db --register IVR-… --ref INT-02 \
+    --kind EXISTING_SPEND --evidence "Tanker invoices (fictional)" --evidence-on 2026-12-22
+python3 -m app.interviews exclude  --db study.db --register IVR-… --ref INT-04 \
+    --reason DIRECT_DISCHARGE --basis "Site visit (fictional)"
+python3 -m app.interviews cohort   --db study.db --register IVR-…
+```
+
 ## Implementation — PR 64: demand is an intention, not a count
 
 [docs/pr-64.md](docs/pr-64.md) takes §03's opening warning — *"CBRE's December 2026 survey
