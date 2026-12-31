@@ -48,6 +48,7 @@ from .http_probe import ProbeHandlers
 from .http_parties import PartyHandlers
 from .http_counting import CountingHandlers
 from .http_demand import DemandHandlers
+from .http_interviews import InterviewHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -71,7 +72,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -628,6 +629,29 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/demand/prospect-lists/{list_id}/accounts",
           self.record_prospect_account)
         r("GET", "/v1/demand/prospect-lists/{list_id}/size", self.prospect_list_size)
+        # PR-65 (Delivery Plan §03): who gets the first call, and who not yet — five
+        # interviews with a purchase motive, four named exclusions, and a closed-arrangement
+        # fallback that is never presented as two-party clearance.
+        r("GET", "/v1/demand/interview-registers", self.interview_registers)
+        r("POST", "/v1/demand/interview-registers", self.open_interview_register)
+        r("GET", "/v1/demand/interview-registers/{register_id}", self.interview_register)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees",
+          self.record_interviewee)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/motive", self.record_purchase_motive)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/exclude", self.exclude_interviewee)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/withdraw-exclusion", self.withdraw_interviewee_exclusion)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/closed-arrangement", self.record_closed_arrangement)
+        r("GET", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/closed-arrangement", self.closed_arrangement)
+        r("POST", "/v1/demand/interview-registers/{register_id}/interviewees/"
+          "{interviewee_ref}/closed-arrangement/attest-two-party",
+          self.attest_closed_arrangement)
+        r("GET", "/v1/demand/interview-registers/{register_id}/first-cohort",
+          self.first_cohort)
         r("GET", "/v1/projects/{project_id}/discovery", self.discovery_snapshot)
         r("GET", "/v1/projects/{project_id}/discovery/g1",
           self.discovery_g1_evidence)
@@ -840,7 +864,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
 
     # ------------------------------------------------------------ handlers --
     def health(self, actor, params, query, body):
-        return 200, {"status": "ok", "release": "pr-64", "amendment": "pr-25",
+        return 200, {"status": "ok", "release": "pr-65", "amendment": "pr-25",
                      "dev_mode": self.dev_mode, "time": now_iso()}
 
     def _require_dev(self):
