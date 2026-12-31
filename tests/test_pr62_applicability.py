@@ -322,7 +322,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-65"))
+        self.assertEqual((status, body["release"]), (200, "pr-66"))
 
     def test_a_profile_created_over_http_keeps_the_building_and_process(self):
         status, body = self.call("POST", "/v1/profiles", {

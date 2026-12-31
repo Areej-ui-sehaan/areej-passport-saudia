@@ -607,6 +607,45 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
 
+## Implementation — PR 66: the smallest sale, rebuilt from the client's copies
+
+[docs/pr-66.md](docs/pr-66.md) is §03's proof clause — *"Rebuild one phase's trail from the
+client's redacted copies. Success criteria agreed in advance. Four deliverables. An outside
+reviewer identifies the revision, the receiving party and the quantity unaided"* — turned into
+refusals. `app/smallest_sale.py`: a **copy** is filed under the reference the document itself
+carries (`COPY_NEEDS_A_DOCUMENT_REF`), with its revision, its parties, its direction
+(`IN`/`OUT`/`NONE`/`OPENING`) and **what was redacted and why** (`REDACTION_NOT_DISCLOSED`);
+a redaction over revision, quantity or receiving party is a named gap, a `PERSON_NAME` one is
+not. The **trail** is a reconstruction (`is_a_reconstruction: true`) that counts each *document*
+once from its latest copy, so the same movement filed twice is not counted twice, and where a
+copy and the phase record disagree **the copy wins** and the difference is reported. The
+**balance** is derived — opening + in − out = closing (40,000 + 12,000 − 6,000 = **46,000
+litres**) — and a stated closing that disagrees is reported, never resolved. **Criteria** carry a
+`satisfied_when` and a date, and one dated after the phase started is
+`CRITERIA_NOT_AGREED_IN_ADVANCE`; `TBD`/`SATISFACTORY`/`GOOD` are `CRITERION_IS_NOT_MEASURABLE`;
+an outcome needs its evidence. **Four deliverables** — signed offer, movement record, receiving
+record, acceptance record — and a fifth is `SMALLEST_SALE_HAS_FOUR_DELIVERABLES`. An **outside
+reviewer** states revision, receiving party and quantity in their own words, compared with the
+copies: a colleague is `REVIEW_IS_NOT_INDEPENDENT`, help is `REVIEW_WAS_NOT_UNAIDED`, a wrong or
+blank reading is `INDEX_IS_NOT_INDEPENDENTLY_READABLE` naming which question — and a refused
+review is not recorded. Two copies disagreeing are both kept and closed only by a **later copy
+of the same document** (`CLOSING_COPY_IS_A_DIFFERENT_DOCUMENT`, `LATER_DOCUMENT_IS_NOT_LATER`).
+The report ends at `TRAIL_REBUILT_AND_INDEPENDENTLY_READ` and carries `decides: false`,
+`no_verdict_on_the_client: true`. 72 tests in `tests/test_pr66_smallest_sale.py`; design
+decisions in [ADR 75](docs/what-and-why/75-a-copy-is-not-an-original.md); `/health` moves to
+`pr-66`. (This PR also fixes `app.demand`'s CLI error path, which printed a traceback because
+`ApiError` has `body()`, not `to_dict()`.)
+
+```bash
+python3 -m app.smallest_sale open  --db sale.db --label "Phase 1 (fictional)" \
+    --scope "Six cases, one month (fictional)" --client "CETP operator (fictional)" \
+    --agreed-on 2026-12-01 --started-on 2026-12-05 --opening 40000 --stated-closing 46000
+python3 -m app.smallest_sale copy  --db sale.db --phase SSP-… --ref C-02 \
+    --document MOV-1208 --kind MOVEMENT_RECORD --revision C --date 2026-12-08 \
+    --direction IN --quantity 12000 --source "Client email (fictional)"
+python3 -m app.smallest_sale trail --db sale.db --phase SSP-…
+```
+
 ## Implementation — PR 65: who gets the first call, and who not yet
 
 [docs/pr-65.md](docs/pr-65.md) turns §03's survey into a plan of work — *"Five interviews, each

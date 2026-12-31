@@ -682,7 +682,7 @@ def _cli(argv=None) -> int:  # pragma: no cover - exercised through the command 
         else:
             out = list_claims(store, actor)
     except ApiError as exc:
-        print(json.dumps(exc.to_dict(), indent=2, sort_keys=True))
+        print(json.dumps(exc.body("CLI"), indent=2, sort_keys=True))
         return 2
     if args.json:
         print(json.dumps(out, indent=2, sort_keys=True, default=str))

@@ -427,7 +427,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-65"))
+        self.assertEqual((status, body["release"]), (200, "pr-66"))
 
     def test_a_claim_over_http(self):
         status, body = self.call("POST", "/v1/demand/claims", self.claim_body(),
@@ -530,6 +530,15 @@ class TestCommandLine(unittest.TestCase):
             body = json.loads(out.stdout)
             self.assertEqual(body["ceiling_display"], "₹18,00,000")
             self.assertEqual(body["downside"]["display"], "₹7,20,000")
+            # The refusal path prints the error contract, not a traceback (PR-66 fix):
+            # `ApiError` has `body()`, not `to_dict()`.
+            refused = subprocess.run(
+                [sys.executable, "-m", "app.demand", "convert", "--db", db, "--json",
+                 "--person", FARAH, "--claim", "CLM-NOPE", "--to", "market_share"],
+                capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "."})
+            self.assertEqual(refused.returncode, 2, refused.stderr)
+            self.assertIn("NOT_FOUND", refused.stdout)
+            self.assertNotIn("Traceback", refused.stderr)
         finally:
             if os.path.exists(db):
                 os.remove(db)
