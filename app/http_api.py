@@ -54,6 +54,7 @@ from .http_smallest_sale import SmallestSaleHandlers
 from .http_offers import OfferHandlers
 from .http_alternatives import AlternativeHandlers
 from .http_replays import ReplayHandlers
+from .http_gap_claims import GapClaimHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -78,7 +79,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
              ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers, OfferHandlers,
-             AlternativeHandlers, ReplayHandlers):
+             AlternativeHandlers, ReplayHandlers, GapClaimHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -702,6 +703,14 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/replays/{replay_id}/tasks", self.record_replay_task)
         r("POST", "/v1/replays/{replay_id}/effort", self.record_replay_effort)
         r("POST", "/v1/replays/{replay_id}/close", self.close_replay)
+
+        # §04 (PR-72): the gap claim — a pointer at a replay that found an observed failure,
+        # on one case, acknowledging the three things it does not establish.
+        r("POST", "/v1/alternatives/{alternative_id}/gap-claims", self.record_gap_claim)
+        r("GET", "/v1/alternatives/{alternative_id}/gap-claims", self.list_gap_claims)
+        r("GET", "/v1/gap-claims/{claim_id}", self.get_gap_claim)
+        r("GET", "/v1/gap-claims/{claim_id}/report", self.gap_claim_report)
+        r("POST", "/v1/gap-claims/{claim_id}/withdraw", self.withdraw_gap_claim)
         r("POST", "/v1/demand/offers/{offer_id}/parties/{interviewee_ref}/withdraw",
           self.withdraw_offer_party)
         r("POST", "/v1/demand/offers/{offer_id}/basis", self.amend_offer_basis)

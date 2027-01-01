@@ -18,8 +18,8 @@ block fails the build instead of leaving a stale paragraph behind.
 
 | | |
 | --- | --- |
-| Release marker, as `/health` serves it | `pr-71` (constant `app.RELEASE`) |
-| Full suite at the last merge | 2,700 tests, `OK` (1,293 s) |
+| Release marker, as `/health` serves it | `pr-72` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,752 tests, `OK` (1,195 s) |
 | Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
 | Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
 | Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
@@ -36,10 +36,11 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:80
 | §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
 | §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
 | §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
-| §04 — Test the gap against real alternatives | 69–71 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request), the fixture clock that keeps the suite from expiring, and the replay on the same redacted case with the one-day test |
+| §04 — Test the gap against real alternatives | 69–72 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request), the fixture clock that keeps the suite from expiring, the replay on the same redacted case with the one-day test, and the gap claim that points at that replay |
 
-Reading order for anyone new: this block, then [docs/pr-71.md](docs/pr-71.md) (the current slice:
-the replay on the same redacted case, and §04's one-day test) and
+Reading order for anyone new: this block, then [docs/pr-72.md](docs/pr-72.md) (the current slice:
+the gap claim, which is a pointer at a replay and states what it leaves open) and
+[pr-71](docs/pr-71.md) (the replay on the same redacted case, and §04's one-day test), then
 [pr-69](docs/pr-69.md) (an alternative is a citation with a demonstration to request), then
 [pr-70](docs/pr-70.md) (the fixtures move with the clock), then
 [pr-68](docs/pr-68.md) (the block you are reading, and the test that keeps it true), then the five
@@ -645,6 +646,26 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 72: the gap claim, which is a pointer at a replay
+
+[docs/pr-72.md](docs/pr-72.md) records the thing §04 puts between the replay and any statement of
+absence: the **gap claim**. It is a pointer, not a paragraph — it names an alternative, the replay
+it stands on and the case that replay played, and the demonstrations it rests on are the replay's
+observed `NOT_REPRODUCED` rows, read on every request. Nothing replayed is
+`GAP_CLAIM_NEEDS_A_REPLAY`; a replay that reproduced everything (including §04's one-day
+`CONNECTOR_OR_VERIFIER_FIRST` branch) is `REPLAY_DOES_NOT_SUPPORT_A_GAP`; supplying the finding
+yourself is `FEATURE_ABSENCE_IS_READ_FROM_THE_REPLAY`; a score, share, forecast or rank is
+`GAP_CLAIM_CANNOT_CARRY_A_VERDICT`. Of §04's four open items only feature absence has a mechanism,
+so the other three cannot be asserted at all — `CATEGORY_UNIQUENESS_IS_A_MARKET_CLAIM`,
+`EXCLUSIVE_DATASET_IS_NOT_OBSERVED_HERE`, `WILLINGNESS_TO_PAY_NEEDS_A_PRICE_PAID` — and the table
+enforces it with `CHECK (asserts = 'feature_absence')` and `CHECK (scope = 'ONE_CASE')`, so there is
+no value a market claim could be stored as. Every claim must acknowledge the three it leaves open
+(`CLAIM_MUST_STATE_WHAT_IT_DOES_NOT_ESTABLISH`) and stores that acknowledgement; a withdrawal is a
+later row with a required reason, and the assertion stays legible beside it. The register gains
+`claims`, `gap_established_by` and `READ_THE_GAP_CLAIM`, while its own `gap_established` stays
+`false`. 52 tests; design decisions in
+[ADR 81](docs/what-and-why/81-a-claim-is-a-pointer.md).
 
 ## Implementation — PR 71: the replay, run on the same redacted case
 
