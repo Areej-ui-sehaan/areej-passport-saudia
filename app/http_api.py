@@ -52,6 +52,7 @@ from .http_demand import DemandHandlers
 from .http_interviews import InterviewHandlers
 from .http_smallest_sale import SmallestSaleHandlers
 from .http_offers import OfferHandlers
+from .http_alternatives import AlternativeHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -75,7 +76,8 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PlanningStudyHandlers, AdvisoryInboxHandlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
-             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers, OfferHandlers):
+             ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers, OfferHandlers,
+             AlternativeHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -677,6 +679,18 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
         r("POST", "/v1/demand/offers", self.open_offer)
         r("GET", "/v1/demand/offers/{offer_id}", self.offer)
         r("POST", "/v1/demand/offers/{offer_id}/parties", self.add_offer_party)
+        # PR-69 (Delivery Plan §04): an alternative is a citation with a demonstration to
+        # request. Nothing here can say a tool lacks a capability — a gap stays unproven
+        # until the same redacted case has been replayed. The summary route is registered
+        # before the identifier route so it is not shadowed by it.
+        r("POST", "/v1/alternatives", self.record_alternative)
+        r("GET", "/v1/alternatives", self.list_alternatives)
+        r("GET", "/v1/alternatives/summary", self.alternatives_summary)
+        r("GET", "/v1/alternatives/{alternative_id}", self.get_alternative)
+        r("POST", "/v1/alternatives/{alternative_id}/demonstrations",
+          self.ask_for_demonstration)
+        r("POST", "/v1/alternatives/{alternative_id}/demonstrations/{ask_id}/response",
+          self.record_demonstration_response)
         r("POST", "/v1/demand/offers/{offer_id}/parties/{interviewee_ref}/withdraw",
           self.withdraw_offer_party)
         r("POST", "/v1/demand/offers/{offer_id}/basis", self.amend_offer_basis)
