@@ -248,9 +248,23 @@ def _ask_public(row: dict) -> dict:
     }
 
 
-def _public(row: dict, asks) -> dict:
+def _replays(store: Store, alternative_id) -> list:
+    """The replays recorded against this alternative (PR-71), summarised for the register."""
+    from .replays import for_alternative      # local: replays imports this module too
+    return for_alternative(store, alternative_id)
+
+
+def _next_action(state: str, replays) -> str:
+    if replays:
+        return "READ_THE_REPLAY"
+    return ("REQUEST_A_DEMONSTRATION" if state == "PUBLIC_MATERIAL_ONLY"
+            else "RECORD_THE_REPLAY_AGAINST_THE_CASE")
+
+
+def _public(row: dict, asks, replays=None) -> dict:
     """The alternative as it is shown.  `gap_established` is not stored: it cannot be true."""
     state = state_of(asks)
+    replays = replays or []
     out = {
         "id": row["id"], "organisation_id": row["organisation_id"],
         "alternative_ref": row["alternative_ref"], "label": row["label"],
@@ -270,15 +284,17 @@ def _public(row: dict, asks) -> dict:
         "gap_established": False,
         "gap_basis": RULE,
         "capability_inferred": False,
-        "replay": None,
+        # PR-71: the register says whether the demonstration was ever replayed, and what the
+        # replay found — the one thing that can move a workflow gap off "unproven".
+        "replays": replays,
+        "replay": replays[-1] if replays else None,
         "replay_basis": ("A workflow gap remains unproven until the same redacted case has "
                          "been replayed; that replay is its own record."),
         "feature_absence": "UNRESOLVED",
         "category_uniqueness": "UNRESOLVED",
         "exclusive_dataset": "UNRESOLVED",
         "willingness_to_pay": "UNRESOLVED",
-        "next_action": ("REQUEST_A_DEMONSTRATION" if state == "PUBLIC_MATERIAL_ONLY"
-                        else "RECORD_THE_REPLAY_AGAINST_THE_CASE"),
+        "next_action": _next_action(state, replays),
         "recorded_by": row["recorded_by"], "created_at": row["created_at"],
     }
     return out
@@ -343,14 +359,15 @@ def record_alternative(store: Store, actor: Actor, *, alternative_ref, label, ki
 
 def get_alternative(store: Store, actor: Actor, alternative_id) -> dict:
     row = _alternative_or_404(store, actor, alternative_id)
-    return _public(row, _asks(store, row["id"]))
+    return _public(row, _asks(store, row["id"]), _replays(store, row["id"]))
 
 
 def list_alternatives(store: Store, actor: Actor, *, kind=None, state=None) -> dict:
     rows = [dict(row) for row in store.q(
         "SELECT * FROM alternatives WHERE organisation_id=? ORDER BY created_at, id",
         (_org(store, actor),))]
-    items = [_public(row, _asks(store, row["id"])) for row in rows]
+    items = [_public(row, _asks(store, row["id"]), _replays(store, row["id"]))
+             for row in rows]
     if kind:
         wanted = _text(kind).upper()
         if wanted not in KINDS:
@@ -456,6 +473,8 @@ def summary(store: Store, actor: Actor) -> dict:
     def refs(state):
         return [item["alternative_ref"] for item in items if item["state"] == state]
 
+    from .replays import summary_for_org
+    replay_counts = summary_for_org(store, _org(store, actor))
     tasks_asked = sorted({ask["task"] for item in items
                           for ask in item["demonstrations"]})
     tasks_never_asked = [task for task in TASKS if task not in tasks_asked]
@@ -470,7 +489,9 @@ def summary(store: Store, actor: Actor) -> dict:
         "partly_answered": refs("DEMONSTRATION_PARTLY_ANSWERED"),
         "tasks_asked": tasks_asked,
         "tasks_never_asked": tasks_never_asked,
-        "replays_recorded": 0,
+        "replays_recorded": replay_counts["replays_recorded"],
+        "replays_open": replay_counts["open"],
+        "replays_by_disposition": replay_counts["by_disposition"],
         "gap_established": 0,
         "unresolved": {"feature_absence": "UNRESOLVED",
                        "category_uniqueness": "UNRESOLVED",

@@ -66,7 +66,7 @@ class TestPilotStateOverHttp(Pr53HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-70")
+        self.assertEqual(body["release"], "pr-71")
 
     def test_the_register_needs_a_session(self):
         status, body = self.call("GET", self.pilot_url)
