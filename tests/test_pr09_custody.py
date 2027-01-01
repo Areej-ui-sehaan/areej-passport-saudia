@@ -7,6 +7,7 @@ from app import cases, custody, projects, submissions
 from app.seed import ASHA, EPC_ORG, FARAH, MEERA, ROHAN, UTIL_ORG
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
+from tests import clock
 
 
 class Pr09Fixture(unittest.TestCase):
@@ -277,7 +278,7 @@ class TestSealedAndTime(Pr09Fixture):
 
     def test_future_source_time_refused(self):
         with self.assertRaises(ApiError) as ctx:
-            self._sample(source_time="2099-01-01T00:00:00+05:30")
+            self._sample(source_time=clock.instant(days=1))
         self.assertEqual(ctx.exception.code, "TIME_INCONSISTENT")
 
 

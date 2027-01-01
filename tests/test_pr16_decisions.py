@@ -7,6 +7,7 @@ from app import cases, projects, signing, submissions
 from app.seed import ASHA, EPC_ORG, FARAH, ISSUER_ORG, MEERA, ROHAN, UTIL_ORG
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
+from tests import clock
 
 DEST = "Utility review desk (fictional)"
 MET = [{"code": "RETEST", "description": "Retest (fictional)", "met": True}]
@@ -138,7 +139,7 @@ class TestWindowReliance(Pr16Fixture):
         self.assertEqual(verified["reliance_status"], "blocked_expired")
 
     def test_future_window_withheld_then_verify_after_open(self):
-        dec = self._external(effective_from="2099-01-01", conditions=MET)
+        dec = self._external(effective_from=clock.never_day(), conditions=MET)
         self.assertEqual(dec["reliance_status"], "pending_verification")
         verified = signing.verify_decision(self.store, self.officer, dec["id"])
         self.assertEqual(verified["verification_status"], "verified")

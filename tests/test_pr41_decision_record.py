@@ -21,9 +21,15 @@ from app import cases, decision_record as dr, discovery, projects, submissions
 from app.errors import ApiError
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       ROHAN, UTIL_ORG)
+from tests import clock
 from tests.support import (actor, complete_next_project,
                            complete_shadow_observation, complete_signed_history,
                            complete_workflow, project_id, seeded_store)
+
+#: The decision record's whole point is that a row is CURRENT or it is not, so its window
+#: must contain *now* — the one thing a literal date cannot promise (PR-70).
+CURRENT_FROM, CURRENT_TO = clock.open_window()
+EXPIRED_FROM, EXPIRED_TO = clock.expired_window()
 
 DEST = "Utility review desk (fictional)"
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
@@ -53,8 +59,8 @@ class RecordFixture(unittest.TestCase):
                 "source_id": self.verified_doc,
                 "clause_ref": "Condition 4 (fictional)",
                 "reporting_basis": "monthly kL, IST reporting window",
-                "effective_from": "2026-01-01T00:00:00Z",
-                "effective_to": "2027-01-01T00:00:00Z",
+                "effective_from": CURRENT_FROM,
+                "effective_to": CURRENT_TO,
                 "receiver_evidence_mode": "NONE_RECORDED",
                 "parcel_ref": "PARCEL-1 (fictional)",
                 "revision_id": self.proposal}
@@ -95,7 +101,7 @@ class TestOneRowPerRequiredDecision(RecordFixture):
         self.assertEqual(row["controlling_clause"], "Condition 4 (fictional)")
         self.assertEqual(row["physical_scope"]["parcel_ref"], "PARCEL-1 (fictional)")
         self.assertEqual(row["reporting_basis"], "monthly kL, IST reporting window")
-        self.assertEqual(row["effective_time"]["from"], "2026-01-01T00:00:00Z")
+        self.assertEqual(row["effective_time"]["from"], CURRENT_FROM)
         self.assertEqual(row["current_validity"], "CURRENT")
         self.assertEqual(row["open_conditions"], [])
         self.assertEqual(row["receiver_evidence_mode"], "NONE_RECORDED")
@@ -118,7 +124,7 @@ class TestOneRowPerRequiredDecision(RecordFixture):
             self.store, self.admin, project_id=self.pid, obligation="site",
             issuer_org_id=EPC_ORG, reference="Standing site basis (fictional)",
             clause_ref="Clause 3 (fictional)", decision_type="CONSENT",
-            valid_from="2026-01-01T00:00:00Z", valid_to="2027-01-01T00:00:00Z",
+            valid_from=CURRENT_FROM, valid_to=CURRENT_TO,
             parcel_ref="PARCEL-1 (fictional)")
         with self.assertRaises(ApiError) as ctx:
             self.row(standing_determination_id=determination["determination_id"])
@@ -159,8 +165,8 @@ class TestOneRowPerRequiredDecision(RecordFixture):
         self.assertEqual(len(row["open_conditions"]), 1)
 
     def test_a_row_whose_window_has_passed_is_not_current(self):
-        row = self.row(effective_from="2024-01-01T00:00:00Z",
-                       effective_to="2025-01-01T00:00:00Z")
+        row = self.row(effective_from=EXPIRED_FROM,
+                       effective_to=EXPIRED_TO)
         self.assertEqual(row["current_validity"], "EXPIRED")
         self.assertEqual(row["status"], "NOT_CURRENT")
 
@@ -253,8 +259,8 @@ class TestTheStandingBasis(RecordFixture):
                 "reference": "Standing network basis (fictional)",
                 "clause_ref": "Clause 7 (fictional)",
                 "decision_type": "NETWORK_AGREEMENT",
-                "valid_from": "2026-01-01T00:00:00Z",
-                "valid_to": "2027-01-01T00:00:00Z",
+                "valid_from": CURRENT_FROM,
+                "valid_to": CURRENT_TO,
                 "parcel_ref": "PARCEL-1 (fictional)"}
         args.update(kw)
         return dr.declare_standing_determination(self.store, self.admin, **args)
@@ -281,8 +287,8 @@ class TestTheStandingBasis(RecordFixture):
                       ctx.exception.extra["reasons"])
 
     def test_out_of_window_or_wrong_obligation_are_both_not_applicable(self):
-        expired = self.declare(valid_from="2024-01-01T00:00:00Z",
-                               valid_to="2025-01-01T00:00:00Z")
+        expired = self.declare(valid_from=EXPIRED_FROM,
+                               valid_to=EXPIRED_TO)
         with self.assertRaises(ApiError) as ctx:
             self.row("network", "network_controller", "NETWORK_AGREEMENT",
                      legal_entity_org_id=EPC_ORG, revision_id=None,

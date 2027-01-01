@@ -138,7 +138,7 @@ class TestEvidence(Pr2Fixture):
         ev = self._v1()
         cert = evidence.record_lab_certificate(
             self.store, self.preparer, certificate_number="NABL-DEMO-2",
-            valid_from="2026-01-01", valid_to="2027-12-31",
+            valid_from="2025-01-01", valid_to="2026-12-31",
             scopes=[{"matrix": "WASTEWATER"}])
         evidence.attest_evidence(self.store, self.verifier, evidence_id=ev["id"],
                                  certificate_id=cert["id"],

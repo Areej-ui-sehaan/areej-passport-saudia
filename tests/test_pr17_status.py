@@ -8,6 +8,7 @@ from app import authority, cases, projects, signing, status as statussvc
 from app.seed import ASHA, EPC_ORG, FARAH, ISSUER_ORG, MEERA, ROHAN
 from app.util import iso_z, now_dt
 from tests.support import actor, current_version_id, project_id, seeded_store
+from tests import clock
 
 MET = [{"code": "READY", "description": "met (fictional)", "met": True}]
 
@@ -79,14 +80,17 @@ class Pr17Fixture(unittest.TestCase):
 
 class TestWindowBounds(Pr17Fixture):
     def test_date_only_bounds_compute_and_expire_exclusively(self):
-        self._decision(effective_from="2020-01-01", effective_to="2099-01-01")
+        # The bound and the two instants that straddle it are built together (PR-70): a date
+        # `to` is exclusive at the next midnight, which is a fact about the pair, not about 2099.
+        self._decision(effective_from=clock.day(days=-30),
+                       effective_to=clock.day(days=30))
         now = self.status()
         self.assertEqual(now["status"], "EXTERNAL_AUTHORIZATION_ON_FILE")
-        # Date `to` is exclusive at next midnight: still active through
-        # 2099-01-01, expired at 2099-01-02T00:00:00Z sharp.
-        last_day = self.status(as_of="2099-01-01T12:00:00Z")
+        # Date `to` is exclusive at next midnight: still active through the whole of it,
+        # expired at the next midnight sharp.
+        last_day = self.status(as_of=f"{clock.day(days=30)}T12:00:00Z")
         self.assertEqual(last_day["status"], "EXTERNAL_AUTHORIZATION_ON_FILE")
-        at_end = self.status(as_of="2099-01-02T00:00:00Z")
+        at_end = self.status(as_of=f"{clock.day(days=31)}T00:00:00Z")
         self.assertEqual(at_end["status"], "EXPIRED_OR_EXHAUSTED")
         self.assertIn("AUTHORISATION_WINDOW_EXPIRED", at_end["reason_codes"])
 

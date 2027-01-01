@@ -6,6 +6,7 @@ from app import authority, cases, holds, projects
 from app.seed import ASHA, EPC_ORG, FARAH, MEERA
 from tests.support import actor, current_version_id, project_id
 from tests.test_http_api import HttpFixture
+from tests import clock
 
 DEV_ORG = "ORG-DEV-DEMO"
 
@@ -58,7 +59,7 @@ class TestPr18Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-69")
+        self.assertEqual(body["release"], "pr-70")
 
     def test_date_bound_hold_over_http_covers(self):
         preparer_tok = self.dev_token(ASHA, EPC_ORG)
@@ -67,7 +68,7 @@ class TestPr18Http(HttpFixture):
             "POST", f"/v1/batches/{batch['id']}/holds",
             {"revision_id": rev, "kind": "reported_direction", "source": "call",
              "occurred_at": "2020-01-01", "effective_from": "2020-01-01",
-             "effective_to": "2099-01-01",
+             "effective_to": clock.never_day(),
              "concern_text": "Verbal stop (fictional)"},
             token=preparer_tok)
         self.assertEqual(status, 201, body)

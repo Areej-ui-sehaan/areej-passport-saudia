@@ -2,6 +2,7 @@
 from tests.support import project_id
 from tests.test_http_api import HttpFixture
 from app.seed import ASHA, EPC_ORG, FARAH, MEERA, UTIL_ORG
+from tests import clock
 
 
 class TestPr2Http(HttpFixture):
@@ -85,8 +86,10 @@ class TestPr2Http(HttpFixture):
         self.assertEqual(status, 200, diff)
         self.assertTrue(diff["both_preserved"])
         status, cert = self.call("POST", "/v1/lab-certificates", {
-            "certificate_number": "NABL-HTTP-1", "valid_from": "2026-01-01",
-            "valid_to": "2027-12-31", "scopes": [{"matrix": "WASTEWATER"}]},
+            "certificate_number": "NABL-HTTP-1",
+            "valid_from": clock.day(days=-clock.YEAR),
+            "valid_to": clock.day(days=clock.YEAR),
+            "scopes": [{"matrix": "WASTEWATER"}]},
             token=preparer)
         self.assertEqual(status, 201, cert)
         status, att = self.call(

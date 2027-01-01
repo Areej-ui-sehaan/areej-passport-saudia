@@ -8,6 +8,7 @@ from app.seed import ASHA, EPC_ORG, FARAH, ISSUER_ORG, MEERA, ROHAN
 from app.util import iso_z, now_dt
 from tests.support import actor, current_version_id, project_id
 from tests.test_http_api import HttpFixture
+from tests import clock
 
 MET = [{"code": "READY", "description": "met (fictional)", "met": True}]
 
@@ -61,7 +62,7 @@ class TestPr17Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-69")
+        self.assertEqual(body["release"], "pr-70")
 
     def test_date_bound_window_status_over_http(self):
         preparer_tok = self.dev_token(ASHA, EPC_ORG)
@@ -70,7 +71,8 @@ class TestPr17Http(HttpFixture):
             self.store, reviewer, revision_id=rev,
             intent="EXTERNAL_AUTHORISATION", issuer_org_id=ISSUER_ORG,
             external_ref="EXT-HTTP17 (fictional)",
-            effective_from="2020-01-01", effective_to="2099-01-01",
+            effective_from=clock.day(days=-clock.YEAR * 5),
+            effective_to=clock.never_day(),
             conditions=MET)
         signing.verify_decision(self.store, officer, dec["id"])
         status, body = self.call("GET", f"/v1/batches/{batch['id']}/status",

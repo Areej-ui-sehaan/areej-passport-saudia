@@ -18,6 +18,7 @@ from app import planning_study, projects
 from app.errors import ApiError
 from app.seed import ASHA, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL, ROHAN
 from tests.support import actor, project_id, seeded_store
+from tests import clock
 
 #: The decision the fixtures sign: the operations owner authorising live
 #: dependence for the window the staffed roster covers.
@@ -309,7 +310,7 @@ class Decision(SignoffCase):
 
     def test_an_effective_date_in_the_future_lifts_nothing(self):
         self.refusal(lambda: self.sign(
-            effective_from="2099-01-01T00:00:00+00:00"), "EFFECTIVE_IN_FUTURE")
+            effective_from=clock.instant(days=clock.YEAR * 100)), "EFFECTIVE_IN_FUTURE")
 
     def test_an_owner_must_hold_the_role_the_decision_cites(self):
         error = self.refusal(lambda: self.sign(owner_role="records_officer"),
