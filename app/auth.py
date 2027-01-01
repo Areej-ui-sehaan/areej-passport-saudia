@@ -57,6 +57,9 @@ ROLE_ACTIONS = {
                   # PR-69 (§04): testing the gap against the tools a buyer already uses is
                   # the same study, aimed outward at the alternatives rather than the buyer.
                   "alternative_register",
+                  # PR-71 (§04): the replay against the incumbent is the same study, run
+                  # against one redacted case with the effort measured on both sides.
+                  "gap_replay",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",

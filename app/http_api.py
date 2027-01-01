@@ -53,6 +53,7 @@ from .http_interviews import InterviewHandlers
 from .http_smallest_sale import SmallestSaleHandlers
 from .http_offers import OfferHandlers
 from .http_alternatives import AlternativeHandlers
+from .http_replays import ReplayHandlers
 from .http_release_acceptance import ReleaseAcceptanceHandlers
 from .http_shadow_observation import ShadowObservationHandlers
 from .http_signed_history import SignedHistoryHandlers
@@ -77,7 +78,7 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
              PilotSignoffHandlers, RegisterHandlers, HandoverHandlers,
              PlanChangeHandlers, EvidenceLevelHandlers, LeadHandlers,
              ProbeHandlers, PartyHandlers, CountingHandlers, DemandHandlers, InterviewHandlers, SmallestSaleHandlers, OfferHandlers,
-             AlternativeHandlers):
+             AlternativeHandlers, ReplayHandlers):
     def __init__(self, store: Store, dev_mode: bool):
         self.store = store
         self.dev_mode = dev_mode
@@ -691,6 +692,16 @@ class Router(Iter6Handlers, Pr05Handlers, Pr07Handlers, Pr08Handlers,
           self.ask_for_demonstration)
         r("POST", "/v1/alternatives/{alternative_id}/demonstrations/{ask_id}/response",
           self.record_demonstration_response)
+        # PR-71 (Delivery Plan §04): the replay on the same redacted case. The task rows come
+        # from the register's agreed demonstrations, never from the request body; the
+        # disposition is derived on every read, and nothing here writes a verdict.
+        r("POST", "/v1/alternatives/{alternative_id}/replays", self.open_replay)
+        r("GET", "/v1/alternatives/{alternative_id}/replays", self.list_replays)
+        r("GET", "/v1/replays/{replay_id}", self.get_replay)
+        r("GET", "/v1/replays/{replay_id}/report", self.replay_report)
+        r("POST", "/v1/replays/{replay_id}/tasks", self.record_replay_task)
+        r("POST", "/v1/replays/{replay_id}/effort", self.record_replay_effort)
+        r("POST", "/v1/replays/{replay_id}/close", self.close_replay)
         r("POST", "/v1/demand/offers/{offer_id}/parties/{interviewee_ref}/withdraw",
           self.withdraw_offer_party)
         r("POST", "/v1/demand/offers/{offer_id}/basis", self.amend_offer_basis)

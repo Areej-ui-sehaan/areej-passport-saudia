@@ -18,8 +18,8 @@ block fails the build instead of leaving a stale paragraph behind.
 
 | | |
 | --- | --- |
-| Release marker, as `/health` serves it | `pr-70` (constant `app.RELEASE`) |
-| Full suite at the last merge | 2,657 tests, `OK` (1,303 s) |
+| Release marker, as `/health` serves it | `pr-71` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,700 tests, `OK` (1,293 s) |
 | Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
 | Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
 | Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
@@ -36,11 +36,12 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:80
 | §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
 | §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
 | §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
-| §04 — Test the gap against real alternatives | 69–70 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request — no gap until a replay), and the fixture clock that keeps the suite from expiring at midnight |
+| §04 — Test the gap against real alternatives | 69–71 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request), the fixture clock that keeps the suite from expiring, and the replay on the same redacted case with the one-day test |
 
-Reading order for anyone new: this block, then [docs/pr-70.md](docs/pr-70.md) (the current slice:
-the fixtures move with the clock, so the suite cannot expire at midnight) and
+Reading order for anyone new: this block, then [docs/pr-71.md](docs/pr-71.md) (the current slice:
+the replay on the same redacted case, and §04's one-day test) and
 [pr-69](docs/pr-69.md) (an alternative is a citation with a demonstration to request), then
+[pr-70](docs/pr-70.md) (the fixtures move with the clock), then
 [pr-68](docs/pr-68.md) (the block you are reading, and the test that keeps it true), then the five
 §03 slices — [pr-63](docs/pr-63.md) → [pr-64](docs/pr-64.md) → [pr-65](docs/pr-65.md) →
 [pr-66](docs/pr-66.md) → [pr-67](docs/pr-67.md) — and then the ADRs they cite.
@@ -644,6 +645,28 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 71: the replay, run on the same redacted case
+
+[docs/pr-71.md](docs/pr-71.md) executes §04's instruction and its test. §04 says a workflow gap
+exists only after the incumbent has been asked to perform the **same disputed-case replay**, so a
+replay opens against an alternative on one redacted case (reference plus what was redacted, or no
+replay), and its tasks are copied empty from the demonstrations the register already marked
+`OFFERED` — nothing asked is `REPLAY_NEEDS_A_DEMONSTRATION_ASKED`, everything refused is
+`REPLAY_NEEDS_AN_OFFERED_DEMONSTRATION`, and naming tasks at the replay is
+`REPLAY_TASKS_CHOSEN_BY_THE_VENDOR`. Each task records `REPRODUCED`/`NOT_REPRODUCED`/
+`NOT_ATTEMPTED` with an artefact and an `OBSERVED`/`SELF_REPORTED` observer, and effort is measured
+on both sides including the incumbent's setup minutes. The disposition is **derived on every read,
+never stored**: open is `NOT_RUN`; an unattempted or self-reported result is `GAP_UNPROVEN`
+("a statement is not an observation"); an observed failure is `GAP_SUPPORTS_THE_PLATFORM`, the only
+disposition that sets `gap_established: true`; everything reproduced in ≤ 480 minutes is §04's
+`CONNECTOR_OR_VERIFIER_FIRST` — the incumbent wins and the plan says licence a connector before
+funding a replacement; reproduced but slower is `GAP_UNPROVEN`, "a slower incumbent, not a gap".
+Every payload keeps feature absence, category uniqueness, exclusive datasets and willingness to pay
+`UNRESOLVED`, prints `does_not_show`, `decides: false` and
+`not_a_purchase_recommendation: true`, and the register's own summary stays at
+`gap_established: 0` while its next action becomes `READ_THE_REPLAY`. 43 tests; design decisions in
+[ADR 80](docs/what-and-why/80-the-replay-is-the-proof.md).
 
 ## Implementation — PR 70: the fixtures move with the clock
 
