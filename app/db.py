@@ -770,6 +770,7 @@ from .schema_demand import DEMAND_SCHEMA
 from .schema_interviews import INTERVIEWS_SCHEMA
 from .schema_smallest_sale import SMALLEST_SALE_SCHEMA
 from .schema_offers import OFFERS_SCHEMA
+from .schema_alternatives import ALTERNATIVES_SCHEMA
 from .schema_pr62 import PR62_COLUMNS
 from .schema_advisory_inbox import ADVISORY_INBOX_SCHEMA
 from .schema_decision_record import DECISION_RECORD_SCHEMA
@@ -809,6 +810,7 @@ SCHEMA += DEMAND_SCHEMA
 SCHEMA += INTERVIEWS_SCHEMA
 SCHEMA += SMALLEST_SALE_SCHEMA
 SCHEMA += OFFERS_SCHEMA
+SCHEMA += ALTERNATIVES_SCHEMA
 SCHEMA += PROBE_SCHEMA
 SCHEMA += PR36_SCHEMA
 SCHEMA += PR37_SCHEMA

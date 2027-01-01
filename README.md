@@ -18,8 +18,8 @@ block fails the build instead of leaving a stale paragraph behind.
 
 | | |
 | --- | --- |
-| Release marker, as `/health` serves it | `pr-68` (constant `app.RELEASE`) |
-| Full suite at the last merge | 2,599 tests, `OK` (1,303 s) |
+| Release marker, as `/health` serves it | `pr-69` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,646 tests — 2,633 `OK`, 13 pre-existing date-rollover failures (see [docs/pr-69.md](docs/pr-69.md#what-the-tests-execute)) |
 | Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
 | Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
 | Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
@@ -36,11 +36,13 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:80
 | §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
 | §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
 | §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
-| §04 — Test the gap against real alternatives | — | not started | the next section to read before writing any code |
+| §04 — Test the gap against real alternatives | 69– | in progress | the alternative register: a citation, what it does not establish, and a demonstration to request — no gap until a replay |
 
-Reading order for anyone new: this block, then [docs/pr-63.md](docs/pr-63.md) → [pr-64](docs/pr-64.md)
-→ [pr-65](docs/pr-65.md) → [pr-66](docs/pr-66.md) → [pr-67](docs/pr-67.md), which are the five
-slices that carry the current §03 argument, then the ADRs they cite.
+Reading order for anyone new: this block, then [docs/pr-69.md](docs/pr-69.md) (the current §04
+slice: an alternative is a citation with a demonstration to request) and
+[pr-68](docs/pr-68.md) (the block you are reading, and the test that keeps it true), then the five
+§03 slices — [pr-63](docs/pr-63.md) → [pr-64](docs/pr-64.md) → [pr-65](docs/pr-65.md) →
+[pr-66](docs/pr-66.md) → [pr-67](docs/pr-67.md) — and then the ADRs they cite.
 
 ## Product thesis
 
@@ -641,6 +643,25 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 69: an alternative is a citation with a demonstration to request
+
+[docs/pr-69.md](docs/pr-69.md) builds Delivery Plan §04's discipline. §04's tables look like a
+competitive analysis and are not one: each row is public materials, a note about what those
+materials fail to establish, and a demonstration to request against the same redacted case. So
+the product records **alternatives** — an organisation-scoped register of the tools a buyer
+already uses (statutory portal, CETP gate records, monitoring platform, telemetry, site paperwork,
+shared portal, pretreatment software, simulation model), each with a citation and the required
+`does_not_establish` sentence. Five refusals guard the boundary by field rather than by intent:
+`PUBLIC_MATERIAL_IS_NOT_A_FEATURE_SET`, `MARKETING_IS_NOT_EVIDENCE`,
+`FUNDING_ROUND_IS_NOT_A_CAPABILITY`, `ALTERNATIVE_CANNOT_BE_RANKED`,
+`NO_FINDING_AGAINST_A_NAMED_PARTY`; and a sixth keeps a demonstration's *result* where it belongs
+— `DEMONSTRATION_RESULT_NEEDS_A_REPLAY`. Nine asks use §04's own vocabulary, answered only
+`OFFERED` or `REFUSED` with a reason, and every payload prints `gap_established: false` with
+feature absence, category uniqueness, exclusive datasets and willingness to pay left
+`UNRESOLVED`. The register starts empty on purpose: §04's rows are discovery hypotheses, and a
+seeded register would make the software assert a market claim nobody checked. 47 tests; design
+decisions in [ADR 78](docs/what-and-why/78-an-alternative-is-not-a-competitor.md).
 
 ## Implementation — PR 68: the README states the present once
 

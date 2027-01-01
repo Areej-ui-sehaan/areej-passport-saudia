@@ -75,17 +75,20 @@ class TestTheLiveBlock(unittest.TestCase):
         self.assertIn("IN-MH-TTC-DEMO", block)
         self.assertIn("fictional", block)
 
-    def test_the_block_and_its_own_pr_document_agree_on_the_suite_size(self):
+    def test_the_block_and_the_current_pr_document_agree_on_the_suite_size(self):
+        # PR-68 wrote this against docs/pr-68.md; from PR-69 on the document that has to
+        # agree with the live block is the one belonging to the release the code reports, so
+        # a later PR cannot leave the block quoting a previous PR's run.
         block = current_state_block()
         row = re.search(r"Full suite at the last merge \| ([\d,]+) tests", block)
         self.assertIsNotNone(row, "the block does not state a suite size")
         stated = int(row.group(1).replace(",", ""))
-        with open(os.path.join(DOCS, "pr-68.md"), encoding="utf-8") as handle:
+        with open(os.path.join(DOCS, f"{RELEASE}.md"), encoding="utf-8") as handle:
             document = handle.read()
         recorded = re.search(r"Ran (\d+) tests", document)
-        self.assertIsNotNone(recorded, "docs/pr-68.md does not record the suite it ran")
+        self.assertIsNotNone(recorded, f"docs/{RELEASE}.md does not record the suite it ran")
         self.assertEqual(stated, int(recorded.group(1)),
-                         "the README's live suite size and docs/pr-68.md disagree")
+                         f"the README's live suite size and docs/{RELEASE}.md disagree")
 
     def test_the_reading_order_points_at_documents_that_exist(self):
         block = current_state_block()
