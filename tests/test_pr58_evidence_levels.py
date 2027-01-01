@@ -44,7 +44,7 @@ class LevelFixture(unittest.TestCase):
     def laboratory(self, **kw):
         body = dict(name="Konkan Analytical (fictional)",
                     accreditation_ref="NABL-ACC-77 (fictional)",
-                    recognised_from="2026-01-01", recognised_to="2027-12-31",
+                    recognised_from="2025-01-01", recognised_to="2026-12-31",
                     scopes=[{"matrix": "DRINKING_WATER", "parameter": "pH"}])
         body.update(kw)
         return evidence.record_laboratory(self.store, self.preparer, **body)
@@ -584,7 +584,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-69"))
+        self.assertEqual((status, body["release"]), (200, "pr-70"))
 
     def test_the_scale_is_readable_over_http(self):
         status, body = self.call("GET", "/v1/evidence-levels/scale",

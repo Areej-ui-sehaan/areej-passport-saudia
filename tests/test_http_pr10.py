@@ -26,7 +26,7 @@ class TestPr10Http(HttpFixture):
     def test_health_release_marker_bumped(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-69")
+        self.assertEqual(body["release"], "pr-70")
 
     def test_import_cannot_self_clear_or_self_accept(self):
         preparer = self.dev_token(ASHA, EPC_ORG)
@@ -42,8 +42,8 @@ class TestPr10Http(HttpFixture):
         rev = self._batch_rev(preparer)
         ev = self._import(preparer, rev)
         status, cert = self.call("POST", "/v1/lab-certificates", {
-            "certificate_number": "NABL-HTTP10", "valid_from": "2026-01-01",
-            "valid_to": "2027-12-31", "scopes": [{"matrix": "WASTEWATER"}]},
+            "certificate_number": "NABL-HTTP10", "valid_from": "2025-01-01",
+            "valid_to": "2026-12-31", "scopes": [{"matrix": "WASTEWATER"}]},
             token=preparer)
         self.assertEqual(status, 201, cert)
         status, att = self.call(

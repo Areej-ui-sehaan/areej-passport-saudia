@@ -11,6 +11,7 @@ from app.errors import ApiError
 from app.seed import ASHA, ISSUER_ORG, MEERA
 from app.util import now_dt
 from tests.test_iteration6_status_holds import StatusFixture, iso
+from tests import clock
 
 
 class TestPr18Holds(StatusFixture):
@@ -168,7 +169,7 @@ class TestPr18Holds(StatusFixture):
         self.make_decision()
         h = holds.record_hold(self.store, self.preparer, batch_id=self.batch["id"],
                               revision_id=self.rev, occurred_at="2020-01-01",
-                              effective_from="2020-01-01", effective_to="2099-01-01",
+                              effective_from="2020-01-01", effective_to=clock.never_day(),
                               concern_text="date-bounded (fictional)")
         self.assertEqual(h["occurred_at"], "2020-01-01T00:00:00Z")
         self.assertEqual(self.status()["status"], "HELD")

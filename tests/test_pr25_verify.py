@@ -9,7 +9,14 @@ import os
 import tempfile
 
 from app import verify
+from tests import clock
 from tests.test_pr24_export import ExportFixture
+
+#: Trust is resolved at the stated signing time, and the package is signed when the test runs
+#: (PR-70): a key window written as a literal date would close under the fixture within a year.
+FIVE_YEARS_AGO = clock.instant(days=-clock.YEAR * 5)
+FIVE_YEARS_AHEAD = clock.instant(days=clock.YEAR * 5)
+HALF_YEAR_AHEAD = clock.instant(days=180)
 
 
 class VerifyFixture(ExportFixture):
@@ -228,7 +235,7 @@ class TestSigningTimeTrust(VerifyFixture):
         return {"keys": {self.key_id(): material}, "tsa": dict(self.policy["tsa"])}
 
     def test_key_not_yet_valid_at_signing_time_is_unknown(self):
-        result = self.result(trust_policy=self.windowed(valid_from="2030-01-01T00:00:00Z"))
+        result = self.result(trust_policy=self.windowed(valid_from=FIVE_YEARS_AHEAD))
         self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
         self.assertIn("SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME",
                       {r["code"] for r in result["reasons"]})
@@ -237,19 +244,19 @@ class TestSigningTimeTrust(VerifyFixture):
                          "not_valid_at_signing_time")
 
     def test_key_expired_before_signing_is_unknown(self):
-        result = self.result(trust_policy=self.windowed(valid_to="2020-01-01T00:00:00Z"))
+        result = self.result(trust_policy=self.windowed(valid_to=FIVE_YEARS_AGO))
         self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
         self.assertIn("SIGNER_KEY_NOT_VALID_AT_SIGNING_TIME",
                       {r["code"] for r in result["reasons"]})
 
     def test_key_revoked_before_signing_is_untrusted(self):
-        result = self.result(trust_policy=self.windowed(revoked_at="2020-06-01T00:00:00Z"))
+        result = self.result(trust_policy=self.windowed(revoked_at=clock.instant(days=-clock.YEAR * 5 + 180)))
         self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
         self.assertIn("SIGNER_KEY_REVOKED_BEFORE_SIGNING",
                       {r["code"] for r in result["reasons"]})
 
     def test_key_revoked_after_signing_still_verifies_the_archive(self):
-        result = self.result(trust_policy=self.windowed(revoked_at="2030-06-01T00:00:00Z"),
+        result = self.result(trust_policy=self.windowed(revoked_at=clock.instant(days=clock.YEAR * 5 + 180)),
                              witnessed_checkpoint=self.checkpoint)
         self.assertEqual(result["outcome"], "VERIFIED_WITHIN_SCOPE", result)
         self.assertEqual(result["verdicts"]["signer_identity"], "verified")
@@ -257,9 +264,9 @@ class TestSigningTimeTrust(VerifyFixture):
     def test_rotated_key_is_resolved_by_its_window(self):
         material = {"key": self.policy["keys"][self.key_id()]["key"],
                     "key_digest": self.signature()["key_digest"]}
-        expired = dict(material, valid_to="2020-01-01T00:00:00Z")
-        valid = dict(material, valid_from="2025-01-01T00:00:00Z",
-                     valid_to="2027-01-01T00:00:00Z")
+        expired = dict(material, valid_to=FIVE_YEARS_AGO)
+        valid_from, valid_to = clock.open_window()
+        valid = dict(material, valid_from=valid_from, valid_to=valid_to)
         policy = {"keys": {self.key_id(): [expired, valid]},
                   "tsa": dict(self.policy["tsa"])}
         result = self.result(trust_policy=policy, witnessed_checkpoint=self.checkpoint)
@@ -271,13 +278,14 @@ class TestSigningTimeTrust(VerifyFixture):
         files = self.repack("proof/index-signature.json",
                             json.dumps(signature, sort_keys=True, indent=2).encode())
         result = self.result(files, trust_policy=self.windowed(
-            valid_from="2020-01-01T00:00:00Z"))
+            valid_from=FIVE_YEARS_AGO))
         self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")
         self.assertIn("SIGNING_TIME_UNKNOWN", {r["code"] for r in result["reasons"]})
 
     def test_timestamp_before_signing_is_failed_integrity(self):
         signature = self.signature()
-        signature["signed_at"] = "2027-06-01T00:00:00Z"
+        # A signing instant in the future: the timestamp cannot precede it.
+        signature["signed_at"] = HALF_YEAR_AHEAD
         files = self.repack("proof/index-signature.json",
                             json.dumps(signature, sort_keys=True, indent=2).encode())
         result = self.result(files)
@@ -287,7 +295,7 @@ class TestSigningTimeTrust(VerifyFixture):
 
     def test_timestamp_authority_window_is_checked_at_timestamp_time(self):
         tsa_key = self.package["timestamp"]["tsa_key_id"]
-        material = dict(self.policy["tsa"][tsa_key], valid_to="2020-01-01T00:00:00Z")
+        material = dict(self.policy["tsa"][tsa_key], valid_to=FIVE_YEARS_AGO)
         policy = {"keys": dict(self.policy["keys"]), "tsa": {tsa_key: material}}
         result = self.result(trust_policy=policy)
         self.assertEqual(result["outcome"], "INDETERMINATE_TRUST")

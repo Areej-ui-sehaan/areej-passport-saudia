@@ -8,6 +8,7 @@ from app.seed import ASHA, MEERA, ROHAN
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
 from tests.test_policies import rule
+from tests import clock
 
 
 class Pr12Fixture(unittest.TestCase):
@@ -133,7 +134,7 @@ class TestExceptionHygiene(Pr12Fixture):
         policies.record_exception(
             self.store, self.officer, revision_id=self.rev, rule_code="QTY",
             reason="Gauge outage (fictional)",
-            basis_ref="Demo waiver (fictional)", expires_at="2999-01-01")
+            basis_ref="Demo waiver (fictional)", expires_at=clock.never_day())
         run = policies.run_checks(self.store, self.preparer,
                                   revision_id=self.rev, policy_key="TEST-EXC12")
         self.assertEqual(run["status"], "pass")

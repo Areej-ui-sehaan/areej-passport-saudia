@@ -12,9 +12,13 @@ import unittest
 from app import decision_record as dr, discovery, projects
 from app.seed import (ASHA, DEV_ORG, EPC_ORG, FARAH, KABIR, MEERA, NIKHIL,
                       UTIL_ORG)
+from tests import clock
 from tests.support import (complete_next_project, complete_shadow_observation,
                            complete_signed_history, complete_workflow)
 from tests.test_http_pr24 import Pr24HttpFixture
+
+#: A row is CURRENT only while its window contains now (PR-70).
+CURRENT_FROM, CURRENT_TO = clock.open_window()
 
 DELEGATION = "Delegation roster DEMO-ROSTER-1 (fictional)"
 
@@ -69,8 +73,8 @@ class Pr41HttpFixture(Pr24HttpFixture):
                 "source_kind": "evidence_doc", "source_id": self.verified_doc,
                 "clause_ref": "Condition 4 (fictional)",
                 "reporting_basis": "monthly kL",
-                "effective_from": "2026-01-01T00:00:00Z",
-                "effective_to": "2027-01-01T00:00:00Z",
+                "effective_from": CURRENT_FROM,
+                "effective_to": CURRENT_TO,
                 "receiver_evidence_mode": "NONE_RECORDED",
                 "parcel_ref": "PARCEL-1 (fictional)", "revision_id": self.proposal}
         body.update(kw)
@@ -179,8 +183,8 @@ class TestTheRecordOverHttp(Pr41HttpFixture):
              "reference": "Standing network basis (fictional)",
              "clause_ref": "Clause 7 (fictional)",
              "decision_type": "NETWORK_AGREEMENT",
-             "valid_from": "2026-01-01T00:00:00Z",
-             "valid_to": "2027-01-01T00:00:00Z",
+             "valid_from": CURRENT_FROM,
+             "valid_to": CURRENT_TO,
              "parcel_ref": "PARCEL-1 (fictional)"},
             token=self.admin_tok)
         self.assertEqual(status, 201, determination)
@@ -205,7 +209,7 @@ class TestTheRecordOverHttp(Pr41HttpFixture):
              "reference": "Standing network basis (fictional)",
              "clause_ref": "Clause 7 (fictional)",
              "decision_type": "NETWORK_AGREEMENT",
-             "valid_from": "2026-01-01T00:00:00Z",
+             "valid_from": CURRENT_FROM,
              "parcel_ref": "PARCEL-1 (fictional)"}, token=self.admin_tok)
         self.assertEqual(status, 201, determination)
         status, body = self.post_row(

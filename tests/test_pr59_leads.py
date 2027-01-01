@@ -524,7 +524,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-69"))
+        self.assertEqual((status, body["release"]), (200, "pr-70"))
 
     def test_a_lead_is_recorded_and_read_back_as_a_lead(self):
         out = self._lead()

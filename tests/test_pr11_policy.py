@@ -8,6 +8,7 @@ from app.seed import ASHA, FARAH, MEERA, ROHAN
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
 from tests.test_policies import rule
+from tests import clock
 
 
 class Pr11Fixture(unittest.TestCase):
@@ -119,20 +120,20 @@ class TestFutureEffectiveActivation(Pr11Fixture):
     def test_future_v2_keeps_incumbent_until_effective(self):
         v1 = self._activate("T-GAP")
         v2 = self._activate("T-GAP", rules=[rule("QTY2", "QUANTITY_PRESENT")],
-                            effective_from="2099-01-01")
+                            effective_from=clock.never_day())
         v1_after = policies.get_policy(self.store, self.officer, v1["id"])
         self.assertEqual(v1_after["status"], "active")
-        self.assertEqual(v1_after["effective_to"], "2099-01-01")
+        self.assertEqual(v1_after["effective_to"], clock.never_day())
         self.assertEqual(v2["status"], "active")
         now_active = policies.active_policy(self.store, policy_key="T-GAP")
         self.assertEqual(now_active["id"], v1["id"])
         future_active = policies.active_policy(
-            self.store, policy_key="T-GAP", as_of="2099-06-01T00:00:00Z")
+            self.store, policy_key="T-GAP", as_of=clock.instant(days=clock.YEAR * 101))
         self.assertEqual(future_active["id"], v2["id"])
         rev = self._batch_rev()
         run = policies.run_checks(self.store, self.preparer, revision_id=rev,
                                   policy_key="T-GAP",
-                                  as_of="2099-06-01T00:00:00Z")
+                                  as_of=clock.instant(days=clock.YEAR * 101))
         self.assertEqual(run["policy_version_id"], v2["id"])
         self.assertTrue(run["policy_current"])
 

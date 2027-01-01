@@ -9,6 +9,7 @@ from app.seed import ASHA, FARAH, MEERA, ROHAN, UTIL_ORG
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
 from tests.test_policies import rule
+from tests import clock
 
 
 class Pr10Fixture(unittest.TestCase):
@@ -36,7 +37,7 @@ class Pr10Fixture(unittest.TestCase):
     def _cert(self, number="NABL-DEMO-1"):
         return evidence.record_lab_certificate(
             self.store, self.preparer, certificate_number=number,
-            valid_from="2026-01-01", valid_to="2027-12-31",
+            valid_from="2025-01-01", valid_to="2026-12-31",
             scopes=[{"matrix": "WASTEWATER"}])
 
     def _make_usable(self, ev, cert=None):
@@ -72,7 +73,7 @@ class TestImportStartState(Pr10Fixture):
 
     def test_future_issue_time_refused(self):
         with self.assertRaises(ApiError) as ctx:
-            self._record(issue_time="2099-01-01T00:00:00+05:30")
+            self._record(issue_time=clock.instant(days=1))
         self.assertEqual(ctx.exception.code, "TIME_INCONSISTENT")
 
 

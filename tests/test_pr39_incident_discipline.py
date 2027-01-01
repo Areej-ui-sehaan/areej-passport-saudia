@@ -15,6 +15,7 @@ from app import incidents
 from app.errors import ApiError
 from app.seed import FARAH, KABIR, MEERA, ROHAN
 from tests.support import actor, project_id, seeded_store
+from tests import clock
 
 NOTICED = "2026-12-27T14:00:00+05:30"
 
@@ -230,7 +231,7 @@ class TestApplicableRetention(DisciplineFixture):
             incidents.declare_log_obligation(
                 self.store, self.admin, log_class="access_log", days=90,
                 basis_ref="Later note AL-2 (fictional).",
-                effective_from="2030-01-01T00:00:00+05:30")
+                effective_from=clock.instant(days=clock.YEAR * 3))
         self.assertEqual(ctx.exception.code, "EFFECTIVE_IN_FUTURE")
 
     def test_a_later_declaration_cannot_move_a_window_that_has_started(self):

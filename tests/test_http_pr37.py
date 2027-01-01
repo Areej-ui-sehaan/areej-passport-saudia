@@ -28,7 +28,7 @@ class Pr37HttpFixture(Pr24HttpFixture):
     def laboratory(self, **extra):
         body = {"name": "Konkan Analytical (fictional)",
                 "accreditation_ref": "NABL-ACC-77 (fictional)",
-                "recognised_from": "2026-01-01", "recognised_to": "2027-12-31",
+                "recognised_from": "2025-01-01", "recognised_to": "2026-12-31",
                 "scopes": [{"matrix": "DRINKING_WATER", "parameter": "pH"}]}
         body.update(extra)
         return self.call("POST", "/v1/laboratories", body, token=self.preparer_tok)

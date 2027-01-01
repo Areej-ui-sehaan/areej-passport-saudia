@@ -18,8 +18,8 @@ block fails the build instead of leaving a stale paragraph behind.
 
 | | |
 | --- | --- |
-| Release marker, as `/health` serves it | `pr-69` (constant `app.RELEASE`) |
-| Full suite at the last merge | 2,646 tests — 2,633 `OK`, 13 pre-existing date-rollover failures (see [docs/pr-69.md](docs/pr-69.md#what-the-tests-execute)) |
+| Release marker, as `/health` serves it | `pr-70` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,657 tests, `OK` (1,303 s) |
 | Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
 | Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
 | Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
@@ -36,10 +36,11 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:80
 | §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
 | §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
 | §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
-| §04 — Test the gap against real alternatives | 69– | in progress | the alternative register: a citation, what it does not establish, and a demonstration to request — no gap until a replay |
+| §04 — Test the gap against real alternatives | 69–70 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request — no gap until a replay), and the fixture clock that keeps the suite from expiring at midnight |
 
-Reading order for anyone new: this block, then [docs/pr-69.md](docs/pr-69.md) (the current §04
-slice: an alternative is a citation with a demonstration to request) and
+Reading order for anyone new: this block, then [docs/pr-70.md](docs/pr-70.md) (the current slice:
+the fixtures move with the clock, so the suite cannot expire at midnight) and
+[pr-69](docs/pr-69.md) (an alternative is a citation with a demonstration to request), then
 [pr-68](docs/pr-68.md) (the block you are reading, and the test that keeps it true), then the five
 §03 slices — [pr-63](docs/pr-63.md) → [pr-64](docs/pr-64.md) → [pr-65](docs/pr-65.md) →
 [pr-66](docs/pr-66.md) → [pr-67](docs/pr-67.md) — and then the ADRs they cite.
@@ -643,6 +644,18 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 70: the fixtures move with the clock
+
+[docs/pr-70.md](docs/pr-70.md) is a test-hygiene slice with no product change. At
+`2027-01-01T00:00:00Z` thirteen tests failed that had passed minutes earlier: decision rows and
+standing determinations recorded effective until exactly that instant, key-trust windows ending
+then, and a lab report stamped "now" against a certificate that closed on 2026-12-31. The code was
+right — the fixtures were asserting the calendar. `tests/clock.py` now supplies the windows
+(`open_window()`, `expired_window()`, `never()`, `day()`), seventeen modules use it, historical
+certificates are pinned wholly in the past, and `tests/test_pr70_clock.py` scans every test module
+with `ast` to refuse a literal window that reaches into the future. 11 tests; design decisions in
+[ADR 79](docs/what-and-why/79-a-fixture-with-a-timer.md).
 
 ## Implementation — PR 69: an alternative is a citation with a demonstration to request
 

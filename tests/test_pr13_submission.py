@@ -8,6 +8,7 @@ from app import cases, projects, submissions
 from app.seed import ASHA, FARAH, MEERA, ROHAN, EPC_ORG, UTIL_ORG
 from app.errors import ApiError
 from tests.support import actor, project_id, seeded_store
+from tests import clock
 
 DEST = "Utility review desk (fictional)"
 
@@ -166,7 +167,7 @@ class TestDispatchCoherence(Pr13Fixture):
         with self.assertRaises(ApiError) as ctx:
             submissions.record_dispatch(
                 self.store, self.preparer, sub["id"], dispatch_ref="DSP-F",
-                dispatched_at="2099-01-01T00:00:00+05:30")
+                dispatched_at=clock.instant(days=1))
         self.assertEqual(ctx.exception.code, "TIME_INCONSISTENT")
         ok = submissions.record_dispatch(
             self.store, self.preparer, sub["id"], dispatch_ref="DSP-OK",
@@ -242,7 +243,7 @@ class TestReceiptTerminality(Pr13Fixture):
         with self.assertRaises(ApiError) as ctx:
             submissions.record_reviewer_receipt(
                 self.store, self.reviewer, sub["id"], receipt_ref="RVW-G",
-                received_at="2099-01-01T00:00:00+05:30")
+                received_at=clock.instant(days=1))
         self.assertEqual(ctx.exception.code, "TIME_INCONSISTENT")
 
 

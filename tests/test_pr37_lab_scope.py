@@ -24,6 +24,7 @@ from app.errors import ApiError
 from app.seed import ASHA, FARAH, MEERA
 from tests.support import actor, project_id, seeded_store
 from app import cases
+from tests import clock
 
 
 class LabFixture(unittest.TestCase):
@@ -41,7 +42,7 @@ class LabFixture(unittest.TestCase):
     def laboratory(self, **kw):
         body = dict(name="Konkan Analytical (fictional)",
                     accreditation_ref="NABL-ACC-77 (fictional)",
-                    recognised_from="2026-01-01", recognised_to="2027-12-31",
+                    recognised_from="2025-01-01", recognised_to="2026-12-31",
                     scopes=[{"matrix": "DRINKING_WATER", "parameter": "pH"}])
         body.update(kw)
         return evidence.record_laboratory(self.store, self.preparer, **body)
@@ -120,11 +121,12 @@ class TestScopeExcludesMatrix(LabFixture):
                                  evidence_id=first["id"],
                                  certificate_id=cert["id"],
                                  matrix_reported="DRINKING_WATER")
-        corrected = evidence.record_evidence_file(
-            self.store, self.preparer, issuer="Konkan Analytical (fictional)",
-            report_id="RPT-A18 (fictional)", result_text="pH 7.4 corrected",
-            raw_content=b"corrected bytes (fictional)", supersedes_id=first["id"],
-            batch_revision_id=self.rev)
+        # The corrected copy is the same document sampled at the same instant: without the
+        # sample time it would be stamped "now", which no fixed certificate window can cover
+        # (PR-70 — that was the failure this fixture caused at midnight).
+        corrected = self.report(result_text="pH 7.4 corrected",
+                                raw_content=b"corrected bytes (fictional)",
+                                supersedes_id=first["id"])
         self.accepted(corrected["id"])
         evidence.attest_evidence(self.store, self.verifier,
                                  evidence_id=corrected["id"],
@@ -177,7 +179,7 @@ class TestDatesAreTheTestDates(LabFixture):
                         tested_at="2026-10-06T16:40:00+05:30")
         self.assertEqual(ctx.exception.code, "TIME_INCONSISTENT")
         with self.assertRaises(ApiError) as future:
-            self.report(sampled_at="2099-01-01T00:00:00Z")
+            self.report(sampled_at=clock.instant(days=1))
         self.assertEqual(future.exception.code, "TIME_INCONSISTENT")
 
 
