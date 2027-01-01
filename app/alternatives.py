@@ -254,17 +254,33 @@ def _replays(store: Store, alternative_id) -> list:
     return for_alternative(store, alternative_id)
 
 
-def _next_action(state: str, replays) -> str:
+def _claims(store: Store, alternative_id) -> list:
+    """The gap claims recorded against this alternative (PR-72), summarised for the register."""
+    from .gap_claims import for_alternative   # local: gap_claims imports replays too
+    return for_alternative(store, alternative_id)
+
+
+def _next_action(state: str, replays, claims=None) -> str:
+    if claims:
+        return "READ_THE_GAP_CLAIM"
     if replays:
         return "READ_THE_REPLAY"
     return ("REQUEST_A_DEMONSTRATION" if state == "PUBLIC_MATERIAL_ONLY"
             else "RECORD_THE_REPLAY_AGAINST_THE_CASE")
 
 
-def _public(row: dict, asks, replays=None) -> dict:
-    """The alternative as it is shown.  `gap_established` is not stored: it cannot be true."""
+def _public(row: dict, asks, replays=None, claims=None) -> dict:
+    """The alternative as it is shown.  `gap_established` is not stored: it cannot be true.
+
+    PR-72: the row can now sit beside a **gap claim**, which is its own record. The register still
+    asserts nothing itself — it reports which claim supports a gap, on what case, and leaves the
+    three other items unresolved.
+    """
     state = state_of(asks)
     replays = replays or []
+    claims = claims or []
+    supported = [claim for claim in claims if claim["gap_established"]]
+    latest_claim = claims[-1] if claims else None
     out = {
         "id": row["id"], "organisation_id": row["organisation_id"],
         "alternative_ref": row["alternative_ref"], "label": row["label"],
@@ -290,11 +306,20 @@ def _public(row: dict, asks, replays=None) -> dict:
         "replay": replays[-1] if replays else None,
         "replay_basis": ("A workflow gap remains unproven until the same redacted case has "
                          "been replayed; that replay is its own record."),
-        "feature_absence": "UNRESOLVED",
+        # PR-72: the claim is a record of its own, and it is the only thing that can support a
+        # gap.  The register names it rather than restating what it found.
+        "claims": claims,
+        "claim": latest_claim,
+        "gap_established_by": ({"claim_id": supported[-1]["id"],
+                                "claim_ref": supported[-1]["claim_ref"],
+                                "scope": supported[-1]["scope"],
+                                "case_ref": supported[-1]["case_ref"]}
+                               if supported else None),
+        "feature_absence": "CLAIMED_IN_ONE_CASE" if supported else "UNRESOLVED",
         "category_uniqueness": "UNRESOLVED",
         "exclusive_dataset": "UNRESOLVED",
         "willingness_to_pay": "UNRESOLVED",
-        "next_action": _next_action(state, replays),
+        "next_action": _next_action(state, replays, claims),
         "recorded_by": row["recorded_by"], "created_at": row["created_at"],
     }
     return out
@@ -359,14 +384,16 @@ def record_alternative(store: Store, actor: Actor, *, alternative_ref, label, ki
 
 def get_alternative(store: Store, actor: Actor, alternative_id) -> dict:
     row = _alternative_or_404(store, actor, alternative_id)
-    return _public(row, _asks(store, row["id"]), _replays(store, row["id"]))
+    return _public(row, _asks(store, row["id"]), _replays(store, row["id"]),
+                   _claims(store, row["id"]))
 
 
 def list_alternatives(store: Store, actor: Actor, *, kind=None, state=None) -> dict:
     rows = [dict(row) for row in store.q(
         "SELECT * FROM alternatives WHERE organisation_id=? ORDER BY created_at, id",
         (_org(store, actor),))]
-    items = [_public(row, _asks(store, row["id"]), _replays(store, row["id"]))
+    items = [_public(row, _asks(store, row["id"]), _replays(store, row["id"]),
+                     _claims(store, row["id"]))
              for row in rows]
     if kind:
         wanted = _text(kind).upper()
@@ -474,7 +501,9 @@ def summary(store: Store, actor: Actor) -> dict:
         return [item["alternative_ref"] for item in items if item["state"] == state]
 
     from .replays import summary_for_org
+    from .gap_claims import summary_for_org as claims_summary
     replay_counts = summary_for_org(store, _org(store, actor))
+    claim_counts = claims_summary(store, _org(store, actor))
     tasks_asked = sorted({ask["task"] for item in items
                           for ask in item["demonstrations"]})
     tasks_never_asked = [task for task in TASKS if task not in tasks_asked]
@@ -492,15 +521,24 @@ def summary(store: Store, actor: Actor) -> dict:
         "replays_recorded": replay_counts["replays_recorded"],
         "replays_open": replay_counts["open"],
         "replays_by_disposition": replay_counts["by_disposition"],
+        # PR-72: a gap is supported only by a claim, and a claim only by a replay.
+        "gap_claims_recorded": claim_counts["gap_claims_recorded"],
+        "gap_claims_supported": claim_counts["supported"],
+        "gap_claims_withdrawn": claim_counts["withdrawn"],
+        "gap_claims_by_item": claim_counts["by_item"],
+        # The register itself still claims nothing: the count below counts alternatives that
+        # assert a gap on their own evidence, which is none of them, at any time.
         "gap_established": 0,
-        "unresolved": {"feature_absence": "UNRESOLVED",
+        "unresolved": {"feature_absence": ("CLAIMED_IN_ONE_CASE"
+                                           if claim_counts["supported"] else "UNRESOLVED"),
                        "category_uniqueness": "UNRESOLVED",
                        "exclusive_dataset": "UNRESOLVED",
                        "willingness_to_pay": "UNRESOLVED"},
         "rule": RULE,
         "discipline": DISCIPLINE,
-        "next": ("Ask the incumbent team to play the same redacted case. Until that replay "
-                 "exists, no capability gap is claimed."),
+        "next": ("Ask the incumbent team to play the same redacted case, then record the claim "
+                 "that points at what that replay found. Until a claim exists, no capability gap "
+                 "is claimed."),
     }
 
 

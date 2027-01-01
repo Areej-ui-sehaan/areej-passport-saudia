@@ -60,6 +60,9 @@ ROLE_ACTIONS = {
                   # PR-71 (§04): the replay against the incumbent is the same study, run
                   # against one redacted case with the effort measured on both sides.
                   "gap_replay",
+                  # PR-72 (§04): the claim itself, which points at that replay rather than
+                  # restating the finding.
+                  "gap_claim",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",
