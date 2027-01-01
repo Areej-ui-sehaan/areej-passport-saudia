@@ -319,7 +319,7 @@ class TestHttp(HttpFixture):
 
     def test_release_marker(self):
         status, body = self.call("GET", "/health")
-        self.assertEqual((status, body["release"]), (200, "pr-72"))
+        self.assertEqual((status, body["release"]), (200, "pr-73"))
 
     def test_the_separation_report_over_http(self):
         status, body = self.call("GET", f"/v1/projects/{self.pid}/party-separation",

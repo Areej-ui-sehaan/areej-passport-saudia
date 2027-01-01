@@ -63,6 +63,8 @@ ROLE_ACTIONS = {
                   # PR-72 (§04): the claim itself, which points at that replay rather than
                   # restating the finding.
                   "gap_claim",
+                  # PR-73 (§04): the briefing is the same study, put in front of a buyer.
+                  "sales_surface",
                   # PR-2 (Iteration 4) case/evidence/transport actions.
                   "batch_create", "batch_save", "revision_seal",
                   "declaration_record", "lineage_split", "lineage_merge",

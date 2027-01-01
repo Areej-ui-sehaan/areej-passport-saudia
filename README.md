@@ -18,8 +18,8 @@ block fails the build instead of leaving a stale paragraph behind.
 
 | | |
 | --- | --- |
-| Release marker, as `/health` serves it | `pr-72` (constant `app.RELEASE`) |
-| Full suite at the last merge | 2,752 tests, `OK` (1,195 s) |
+| Release marker, as `/health` serves it | `pr-73` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,803 tests, `OK` (1,355 s) |
 | Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
 | Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
 | Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
@@ -36,10 +36,12 @@ BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:80
 | §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
 | §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
 | §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
-| §04 — Test the gap against real alternatives | 69–72 | in progress | the alternative register (a citation, what it does not establish, a demonstration to request), the fixture clock that keeps the suite from expiring, the replay on the same redacted case with the one-day test, and the gap claim that points at that replay |
+| §04 — Test the gap against real alternatives | 69–73 | **yes** | the alternative register, the fixture clock, the replay with the one-day test, the gap claim that points at it, and the buyer's briefing with no price and no recommendation on it |
 
-Reading order for anyone new: this block, then [docs/pr-72.md](docs/pr-72.md) (the current slice:
-the gap claim, which is a pointer at a replay and states what it leaves open) and
+Reading order for anyone new: this block, then [docs/pr-73.md](docs/pr-73.md) (the current slice:
+the briefing a buyer is shown, eight fixed sections with no price and no recommendation) and
+[pr-72](docs/pr-72.md) (the gap claim, which is a pointer at a replay and states what it leaves
+open), then
 [pr-71](docs/pr-71.md) (the replay on the same redacted case, and §04's one-day test), then
 [pr-69](docs/pr-69.md) (an alternative is a citation with a demonstration to request), then
 [pr-70](docs/pr-70.md) (the fixtures move with the clock), then
@@ -646,6 +648,24 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 73: the briefing a buyer is shown, and it has no price on it
+
+[docs/pr-73.md](docs/pr-73.md) is §04's sales surface, and the last slice of that section. A
+**briefing** can only be issued against a supported claim (`BRIEFING_NEEDS_A_CLAIM`,
+`CLAIM_WAS_WITHDRAWN`, `BRIEFING_NEEDS_A_SUPPORTED_CLAIM`), and it always carries the same eight
+sections — the case, what was observed, the one assertion, **what is not established**, the
+alternatives in recorded order ("this list is not a ranking"), the measured effort with the one-day
+test, five things a reader can check, and the limits. A caller who tries to choose the sections is
+`SURFACE_SECTIONS_ARE_FIXED`, because the section a seller would drop is the one that says what the
+evidence does not show. A price, a fee, a quote or a discount is
+`SURFACE_CANNOT_CARRY_A_PRICE`; a recommendation, score, ranking, forecast or market share is
+`SURFACE_CANNOT_CARRY_A_VERDICT`, and there is no column for either. The eight sections are stored
+exactly as rendered with a `sha256` over them, so a withdrawal the day afterwards does not rewrite
+what the buyer was shown — reading it re-hashes the content and reports `digest_matches` — and a
+correction is a later briefing that supersedes the first with a reason. `render_text()` prints the
+same eight sections as the document a buyer reads. 51 tests; design decisions in
+[ADR 82](docs/what-and-why/82-the-document-is-the-snapshot.md).
 
 ## Implementation — PR 72: the gap claim, which is a pointer at a replay
 

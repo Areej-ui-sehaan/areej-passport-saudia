@@ -260,7 +260,15 @@ def _claims(store: Store, alternative_id) -> list:
     return for_alternative(store, alternative_id)
 
 
-def _next_action(state: str, replays, claims=None) -> str:
+def _briefings(store: Store, alternative_id) -> list:
+    """The briefings issued against this alternative (PR-73), summarised for the register."""
+    from .sales_surface import for_alternative   # local: the surface reads the register too
+    return for_alternative(store, alternative_id)
+
+
+def _next_action(state: str, replays, claims=None, briefings=None) -> str:
+    if briefings:
+        return "READ_THE_BRIEFING"
     if claims:
         return "READ_THE_GAP_CLAIM"
     if replays:
@@ -269,7 +277,7 @@ def _next_action(state: str, replays, claims=None) -> str:
             else "RECORD_THE_REPLAY_AGAINST_THE_CASE")
 
 
-def _public(row: dict, asks, replays=None, claims=None) -> dict:
+def _public(row: dict, asks, replays=None, claims=None, briefings=None) -> dict:
     """The alternative as it is shown.  `gap_established` is not stored: it cannot be true.
 
     PR-72: the row can now sit beside a **gap claim**, which is its own record. The register still
@@ -281,6 +289,7 @@ def _public(row: dict, asks, replays=None, claims=None) -> dict:
     claims = claims or []
     supported = [claim for claim in claims if claim["gap_established"]]
     latest_claim = claims[-1] if claims else None
+    briefings = briefings or []
     out = {
         "id": row["id"], "organisation_id": row["organisation_id"],
         "alternative_ref": row["alternative_ref"], "label": row["label"],
@@ -315,11 +324,16 @@ def _public(row: dict, asks, replays=None, claims=None) -> dict:
                                 "scope": supported[-1]["scope"],
                                 "case_ref": supported[-1]["case_ref"]}
                                if supported else None),
+        # PR-73: the briefing is what a buyer reads; the register only says one was issued.
+        "briefings": briefings,
+        "briefing": briefings[-1] if briefings else None,
+        "briefing_basis": ("A briefing presents one claim and its fixed eight sections; what the "
+                           "buyer was shown stays what they were shown."),
         "feature_absence": "CLAIMED_IN_ONE_CASE" if supported else "UNRESOLVED",
         "category_uniqueness": "UNRESOLVED",
         "exclusive_dataset": "UNRESOLVED",
         "willingness_to_pay": "UNRESOLVED",
-        "next_action": _next_action(state, replays, claims),
+        "next_action": _next_action(state, replays, claims, briefings),
         "recorded_by": row["recorded_by"], "created_at": row["created_at"],
     }
     return out
@@ -385,7 +399,7 @@ def record_alternative(store: Store, actor: Actor, *, alternative_ref, label, ki
 def get_alternative(store: Store, actor: Actor, alternative_id) -> dict:
     row = _alternative_or_404(store, actor, alternative_id)
     return _public(row, _asks(store, row["id"]), _replays(store, row["id"]),
-                   _claims(store, row["id"]))
+                   _claims(store, row["id"]), _briefings(store, row["id"]))
 
 
 def list_alternatives(store: Store, actor: Actor, *, kind=None, state=None) -> dict:
@@ -393,7 +407,7 @@ def list_alternatives(store: Store, actor: Actor, *, kind=None, state=None) -> d
         "SELECT * FROM alternatives WHERE organisation_id=? ORDER BY created_at, id",
         (_org(store, actor),))]
     items = [_public(row, _asks(store, row["id"]), _replays(store, row["id"]),
-                     _claims(store, row["id"]))
+                     _claims(store, row["id"]), _briefings(store, row["id"]))
              for row in rows]
     if kind:
         wanted = _text(kind).upper()
@@ -502,8 +516,10 @@ def summary(store: Store, actor: Actor) -> dict:
 
     from .replays import summary_for_org
     from .gap_claims import summary_for_org as claims_summary
+    from .sales_surface import summary_for_org as briefing_summary
     replay_counts = summary_for_org(store, _org(store, actor))
     claim_counts = claims_summary(store, _org(store, actor))
+    briefing_counts = briefing_summary(store, _org(store, actor))
     tasks_asked = sorted({ask["task"] for item in items
                           for ask in item["demonstrations"]})
     tasks_never_asked = [task for task in TASKS if task not in tasks_asked]
@@ -526,6 +542,9 @@ def summary(store: Store, actor: Actor) -> dict:
         "gap_claims_supported": claim_counts["supported"],
         "gap_claims_withdrawn": claim_counts["withdrawn"],
         "gap_claims_by_item": claim_counts["by_item"],
+        # PR-73: what was put in front of a buyer, and how much of it is still standing.
+        "briefings_issued": briefing_counts["briefings_issued"],
+        "briefings_superseded": briefing_counts["superseded"],
         # The register itself still claims nothing: the count below counts alternatives that
         # assert a gap on their own evidence, which is none of them, at any time.
         "gap_established": 0,
