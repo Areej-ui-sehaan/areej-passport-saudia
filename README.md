@@ -7,6 +7,41 @@ A software and data product concept for documenting, reviewing, and learning fro
 - [Product requirements document](BatchPassport-PRD.md) — product scope, actors, workflows, requirements, safety boundaries, and acceptance criteria.
 - [Delivery plan](BatchPassport-Delivery-Plan.md) — phased build strategy, India pilot framing, operating model, risks, and validation plan.
 
+## Current state
+
+**Live figure.** This block is the only place in this file that states the present. Everything
+under *Implementation* below is **history**: each of those sections quotes the suite size as it
+stood when that PR merged, which is why they do not agree with each other and were never meant to.
+The release marker and the suite size here are checked against the code by
+[tests/test_pr68_readme.py](tests/test_pr68_readme.py), so a future PR that forgets to move this
+block fails the build instead of leaving a stale paragraph behind.
+
+| | |
+| --- | --- |
+| Release marker, as `/health` serves it | `pr-68` (constant `app.RELEASE`) |
+| Full suite at the last merge | 2,599 tests, `OK` (1,303 s) |
+| Runtime | Python 3.11 standard library only — SQLite + `http.server`, nothing to install |
+| Data | the fictional `IN-MH-TTC-DEMO` fixture; no real site, person or company anywhere |
+| Entry points | `python3 -m app` (UI + API), `python3 -m app.<module>` (per-slice CLIs in `docs/`) |
+
+```bash
+python3 -m unittest discover -s tests     # the full suite
+BATCH_PASSPORT_DEV_MODE=1 python3 -m app  # demo UI + API on http://127.0.0.1:8000
+```
+
+### Delivery plan progress
+
+| Plan section | PRs | Merged | What is in it |
+| --- | --- | --- | --- |
+| §01 — Fund the evidence layer first | 55–58 | yes | the pilot register, the release acceptance run, and the evidence-level vocabulary |
+| §02 — What the Navi Mumbai records establish | 59–62 | yes | leads are citations not proof; four questions a consent answers; probe, parties and applicability |
+| §03 — Size demand from commissioning records | 63–67 | yes | the case as unit, demand as intention, the first-call register, the smallest sale, the offer |
+| §04 — Test the gap against real alternatives | — | not started | the next section to read before writing any code |
+
+Reading order for anyone new: this block, then [docs/pr-63.md](docs/pr-63.md) → [pr-64](docs/pr-64.md)
+→ [pr-65](docs/pr-65.md) → [pr-66](docs/pr-66.md) → [pr-67](docs/pr-67.md), which are the five
+slices that carry the current §03 argument, then the ADRs they cite.
+
 ## Product thesis
 
 Start with a shared, tamper-evident batch record and two-party review workflow. Treat every decision as attributable to named people, evidence, time, and site-specific authority. Add decision support only after utilities, contractors, domain experts, and regulators have validated the data model and the operating workflow. Any model output must remain an advisory input to the responsible utility and competent authorities.
@@ -606,6 +641,21 @@ curl -H "Authorization: Bearer $TOKEN" $BASE/v1/pilot/decision-log
 curl -X POST -H "Authorization: Bearer $TOKEN" -d @decision.json \
      $BASE/v1/pilot/decisions
 ```
+
+## Implementation — PR 68: the README states the present once
+
+[docs/pr-68.md](docs/pr-68.md) is a documentation slice with one line of code behind it. Sixty
+`## Implementation` sections each quote the suite size of their own merge — all true when
+written, collectively misleading — so the file now opens with a **Current state** block (release
+marker, suite size, runtime, fixture, entry points, delivery-plan progress), a sentence saying
+that everything under *Implementation* is history, and a reading order for the §03 slices.
+`app.RELEASE` becomes the only place the release is spelled, `/health` serves that constant, and
+`tests/test_pr68_readme.py` fails if the README names a different release, if the block drifts
+below the history, if a section loses its `docs/pr-N.md`, or if the block and `docs/pr-68.md`
+disagree about the suite size. The historical counts are deliberately left alone: they are
+records of their own merge, and editing them to today's number would be the same error in the
+other direction. 11 tests; design decisions in
+[ADR 77](docs/what-and-why/77-a-live-line-beats-a-stale-paragraph.md).
 
 ## Implementation — PR 67: the offer cannot outrun the record it stands on
 

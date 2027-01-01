@@ -649,11 +649,14 @@ class PlanChangesOverHttp(Pr24HttpFixture):
         self.assertEqual(view["changed_cases"], 1)
 
     def test_the_release_marker_matches_the_server(self):
-        from app import http_api
+        # PR-68 moved the marker into `app.RELEASE` (one spelling for the code,
+        # the health response and the README's Current state block).
+        from app import RELEASE, http_api
         router = http_api.Router(self.store, False)
         _, health = router.health(None, {}, {}, {})
+        self.assertEqual(health["release"], RELEASE)
         with open(http_api.__file__, encoding="utf-8") as handle:
-            self.assertIn(f'"release": "{health["release"]}"', handle.read())
+            self.assertIn('"release": RELEASE', handle.read())
 
 
 if __name__ == "__main__":  # pragma: no cover
