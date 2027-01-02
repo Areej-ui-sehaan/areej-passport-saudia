@@ -120,7 +120,7 @@ class TestTheLayerSurface(Pr49HttpFixture):
     def test_health_marker_is_the_current_release(self):
         status, body = self.call("GET", "/health")
         self.assertEqual(status, 200, body)
-        self.assertEqual(body["release"], "pr-72")
+        self.assertEqual(body["release"], "pr-73")
 
     def test_both_layers_are_served_and_start_disabled(self):
         status, body = self.call("GET", "/v1/advisory-inbox/layers",
